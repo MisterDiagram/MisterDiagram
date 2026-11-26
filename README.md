@@ -27,6 +27,21 @@ warnings and MCP setup. Testers wanted: see [below](#testers-wanted).
 *MisterDiagram's own renders. Each label gives the mean per-pixel distance from Visio 2021's PNG
 export of the same file, measured by the test harness; Visio's exports stay out of the repository.*
 
+## Looking for a GUI?
+
+MisterDiagram is headless by design. If you want a desktop app that opens and edits Visio files,
+these open-source projects have one (the ones I know of, in alphabetical order):
+
+- [DiaCraft](https://github.com/intergrado/diacraft): desktop and browser editor for Visio and
+  OpenDocument drawings, with a CLI and an MCP server.
+- [LayoutCraft](https://github.com/taron-sys/LayoutCraft): desktop editor that opens Visio
+  (including older `.vsd`), draw.io and Excalidraw files, with an MCP server.
+- [Tarahi](https://github.com/baradhili/Tarahi): desktop editor in the style of Visio 2016, with
+  a CLI.
+
+All three are Rust and MIT or Apache-2.0, like this project. They are independent of
+MisterDiagram.
+
 ## Use it with Claude
 
 1. Download the archive for your platform and unpack it. [docs/install.md](docs/install.md)
@@ -279,6 +294,7 @@ MCP, layout and PowerPoint export) are met and independently reviewed, each unde
 rulings recorded in the roadmap. The commands and MCP tools are settled; the work from here is
 correctness and fidelity, driven by tester reports. There is no GUI and none is planned in this
 repo, but anyone is welcome to build one on top: the core is the part that has to be right.
+See [Looking for a GUI?](#looking-for-a-gui) for projects that have one.
 
 The canonical repository is
 [github.com/MisterDiagram/MisterDiagram](https://github.com/MisterDiagram/MisterDiagram).
