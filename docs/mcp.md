@@ -528,4 +528,7 @@ publication failure, during edits when their formula text is unchanged from befo
 the transaction. Their formula, saved value and error attribute are preserved. New
 errors, rewritten failing formulas and errors without usable saved values remain
 refused. Save and export replies list recovery warnings once per cell and include
-`warning_count`; edit replies keep their existing fields.
+`warning_count`; edit replies keep their existing fields. `warning_count` is the full
+count; `warnings` lists at most 100 recovery warnings, so the count can be larger than
+the list. Save checks the cells stored in the file: an error a shape inherits from its
+master is listed once, on the master.

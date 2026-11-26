@@ -14,7 +14,7 @@ pub(crate) fn saved_warnings(document: &Document) -> Result<(Vec<String>, usize)
     let mut count = 0usize;
     let mut name_bytes = 0usize;
     for scope in e.scopes().collect::<Vec<_>>() {
-        for named in e.named_cells(scope).to_vec() {
+        for named in e.source_named_cells(scope).map_err(operation)? {
             count = count.saturating_add(1);
             if count > 2_000_000 {
                 return Err(operation("saved error traversal limit"));

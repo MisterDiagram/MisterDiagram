@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Faster save (#87):** `save` took 4 to 10 times longer in beta.8 because it evaluated every
+  cell, inherited ones included, to list stored-error warnings. It now checks the cells stored
+  in the file. On a 3,500 shape drawing a save went from 6.4 s to 2.0 s (beta.7: 0.9 s). An
+  error inherited from a master is listed once, on the master, so `warning_count` can be lower
+  than in beta.8. Written files are unchanged.
+- **Docs:** `warnings` in a save reply lists at most 100 recovery warnings; `warning_count` is
+  the full count.
+
 ## 0.1.0-beta.8
 
 Drawings that already hold formula errors can be edited, and large pages export to SVG and PDF.
