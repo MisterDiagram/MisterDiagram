@@ -42,6 +42,24 @@ these open-source projects have one (the ones I know of, in alphabetical order):
 All three are Rust and MIT or Apache-2.0, like this project. They are independent of
 MisterDiagram.
 
+## Testing against Visio
+
+If you are building your own Visio-compatible tool and you have a licensed copy of Visio, you
+can make the reference drawings this project is tested against.
+[`tools/oracle/make-corpus.ps1`](tools/oracle/make-corpus.ps1) drives Visio through COM and
+writes about 200 small drawings with one feature each: fill patterns and gradients, line
+patterns and weights, every line end from 0 to 45 at three sizes, text layout, connectors and
+routing, a page theme. Beside each drawing it saves Visio's own PNG, SVG and PDF and a dump of
+every ShapeSheet cell, so you can compare your output with Visio's, picture by picture.
+
+Two things to know before you run it:
+
+- It was written for my test VM and has only been run there. The output folder on its first
+  line needs changing, it loads `common.ps1` from the same folder, and the image drawings
+  expect the sample files that `make-assets.py` makes.
+- The drawings it makes embed Microsoft's masters, so keep them out of a public repository, as
+  this project does.
+
 ## Use it with Claude
 
 1. Download the archive for your platform and unpack it. [docs/install.md](docs/install.md)
