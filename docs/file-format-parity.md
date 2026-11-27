@@ -17775,9 +17775,12 @@ with repeated endpoint stops. Two rows use a normalized Gaussian blend and
 gamma-2.2 colors; ten rows use linear channel interpolation.
 `gradient-multi/presets.vsdx` confirms the linear blend with three and ten rows.
 Row count is taken before theme slot filtering. The two-row angle sweep uses
-clockwise physical angles. The existing multirow linear sampler is preserved
-because its protected theme witnesses would otherwise change; its angular
-mismatch remains listed in gaps. Existing native generated linear and radial
+clockwise physical angles. A later control (three and ten explicit rows at 0, 45,
+90, 180 and 270 degrees, and a themed 90 degree fill) shows the multirow ramp is
+clockwise too: stop 0 is at the top at 90 degrees. The multirow sampler follows
+it; only fills with a vertical component change direction (at 180 degrees the
+floating-point residue of the sine changes sign, so a sample lying exactly on a stop
+boundary can take the colour of the other side). Existing native generated linear and radial
 images re-export byte-identically in the control run. These observations do not
 change an oracle, tolerance, or the closed inherited-row rules.
 
@@ -17802,3 +17805,20 @@ after truncation produces corrupt native output. Its receipt remains in
 `corpus/_state/brief67/native-a-final`; the bounded reader rejects that incomplete
 stream and keeps the fallback, as required by the incomplete-input contract.
 No native output or comparison threshold was changed.
+
+### Legacy colour selector accents, page-sheet `Inh` cells (2026-11-27)
+
+Observed in Visio 2021 on a reported drawing and on synthetic controls (#87).
+
+- `THEME("AccentColor")` to `THEME("AccentColor5")`, `THEME("BackgroundColor")` and
+  `THEME("ShadowColor")` on a shape that carries a nonzero `User.msvThemeColors` take that legacy
+  colour set, not the page theme and not the no-theme constants. The file stores only the
+  selector, so the colours of selectors 1 to 56 were measured on a native control, together with
+  `FillColor`, `FillColor2`, `LineColor` and `TextColor` (set 36: accents EA9651, B3C283, 6B9BC7,
+  4E66B2, 8976AC). Selectors 57 to 60 read the same as selector 0. A selector outside the
+  measured table is not implemented: the cell keeps its saved value.
+- A page-sheet cell stored with a value and `F="Inh"` (seen on `XGridSpacing` and `YGridSpacing`)
+  reports the built-in formula but the stored value as its result, and shape formulas that read
+  it recalculate with the stored value. MisterDiagram evaluates such a cell to its stored value.
+  In a synthetic blank drawing the two grid cells read 0 while four other cells stored the same
+  way kept their values; that difference is unexplained and not modelled.

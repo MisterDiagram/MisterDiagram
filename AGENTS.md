@@ -22,6 +22,9 @@ the app renders from those.
 - **Never** recreate, trace, redraw or closely imitate a vendor icon, theme or graphic. Our icons
   are drawn in code or come from openly licensed sets (Lucide, ISC), and our themes, colours,
   layouts and sample content are our own.
+- Numeric constants a file refers to by index (palette entries, legacy colour set values),
+  measured by black-box observation and used only to render existing files, are format data,
+  not assets. They carry no vendor names and are never offered as a theme.
 - Screenshots of Visio exist only as private, local observation notes under
   `plan/visio/screenshots/` (gitignored). They must **never** be committed, published,
   linked, shown in docs, or traced.

@@ -158,6 +158,11 @@ impl Themes {
         if name == "THEME" && crate::legacy::handles(args) {
             return crate::legacy::resolve(args, cx);
         }
+        if name == "THEME"
+            && let Some(value) = crate::legacy::accent(args, cx)
+        {
+            return value;
+        }
         if name == "THEMEPROP" {
             return self.property(args, cx);
         }

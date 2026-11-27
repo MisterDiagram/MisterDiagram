@@ -143,10 +143,11 @@ fn nested_contours_are_named_substitution_with_unfilled_hole() {
 
 #[test]
 fn non_square_gradients_keep_direction_and_rotated_stop_domain() {
-    // A local 45-degree ramp in a 2x1 box has scalar normal (1/2,1).
+    // A local 45-degree ramp in a 2x1 box has scalar normal (1/2,1), clockwise on screen:
+    // stop 0 is at the top left, as in the native multirow controls.
     for (angle, rotation, flip, expected, domain) in [
-        (std::f64::consts::FRAC_PI_4, 0., false, 296.565051177078, false),
-        (std::f64::consts::FRAC_PI_4, 0., true, 243.434948822922, false),
+        (std::f64::consts::FRAC_PI_4, 0., false, 63.434948822922, false),
+        (std::f64::consts::FRAC_PI_4, 0., true, 116.565051177078, false),
         (0., std::f64::consts::FRAC_PI_4, false, 315., true),
     ] {
         let mut doc = skeleton::document(false);
@@ -184,6 +185,39 @@ fn non_square_gradients_keep_direction_and_rotated_stop_domain() {
         let stops: Vec<_> = gradient.child("gsLst").unwrap().children_named("gs").map(|s| s.attr("pos").unwrap().parse::<i64>().unwrap()).collect();
         assert_eq!(stops, if domain { vec![0, 16667, 83333, 100000] } else { vec![0, 100000] });
     }
+}
+
+/// Native multirow linear fills put stop 0 at the top at 90 degrees, which is a
+/// DrawingML angle of 90 degrees (top to bottom).
+/// https://learn.microsoft.com/en-us/office/client-developer/visio/fillgradientangle-cell-gradient-properties-section
+#[test]
+fn multirow_linear_gradient_at_90_degrees_runs_top_to_bottom() {
+    let angle_for = |rows: &[(u32, &str, &str)]| {
+        let mut doc = skeleton::document(false);
+        let mut shape = skeleton::rectangle(1, 3., 3., 1., 1., "").unwrap();
+        set(&mut shape, "FillGradientEnabled", "1");
+        set(&mut shape, "FillGradientAngle", &std::f64::consts::FRAC_PI_2.to_string());
+        shape.sheet.sections.push(Section {
+            name: "FillGradient".into(),
+            rows: rows
+                .iter()
+                .map(|&(i, t, c)| Row {
+                    index: Some(i),
+                    cells: [("GradientStopPosition", t), ("GradientStopColor", c), ("GradientStopColorTrans", "0")]
+                        .map(|(n, v)| Cell { name: n.into(), value: Some(v.into()), ..Default::default() })
+                        .into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        });
+        doc.pages[0].shapes.push(shape);
+        let pkg = package(&doc);
+        let slide = pkg.xml("ppt/slides/slide1.xml").unwrap();
+        slide.root.find("gradFill").unwrap().child("lin").unwrap().attr("ang").unwrap().parse::<f64>().unwrap() / 60000.
+    };
+    let three = angle_for(&[(0, "0", "#FF0000"), (1, "0.5", "#80A080"), (2, "1", "#0000FF")]);
+    assert!((three - 90.).abs() < 0.00002, "{three}");
 }
 
 #[test]

@@ -100,9 +100,12 @@ edge presets now follow the native images. Two effective section rows select
 the measured smooth blend; trimming unused theme slots does not select it.
 
 Directions 10 through 13 and other unmeasured values retain the previous corner
-fallback. The established multirow linear angle behavior is retained to keep
-existing linear and theme witnesses byte-identical; the fresh three/ten-row
-controls show a remaining clockwise physical-angle mismatch. Presentation
+fallback. Multirow and theme linear fills now run clockwise on screen, as the
+three and ten row controls at 0, 45, 90, 180 and 270 degrees show (stop 0 at the
+top at 90 degrees). Fills at 0 degrees sample exactly as before. At 180 degrees the
+direction is unchanged, but the floating-point residue of the sine changes sign, so a
+sample lying exactly on a stop boundary can take the colour of the other side. The multirow ramp is
+still normalized on the unit square, not on physical distance. Presentation
 output writes circle or rectangle paths and transformed focus insets. Its
 flattened bounding box can still approximate rotated rectangular contours or
 nonuniformly transformed circular contours. Focus agreement alone does not

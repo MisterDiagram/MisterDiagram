@@ -80,7 +80,8 @@ fn linear_gradient(
         (cos / divisor, -sin / divisor)
     } else {
         let divisor = (cos.abs() + sin.abs()).max(1e-12);
-        (cos / bounds.width().max(1e-12) / divisor, sin / bounds.height().max(1e-12) / divisor)
+        // Multirow fills run clockwise on screen, like the two-row branch above.
+        (cos / bounds.width().max(1e-12) / divisor, -sin / bounds.height().max(1e-12) / divisor)
     };
     let source = gradient_stops(g);
     let [a, b, c, d, _, _] = matrix.inverse().as_coeffs();

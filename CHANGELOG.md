@@ -7,6 +7,17 @@
   in the file. On a 3,500 shape drawing a save went from 6.4 s to 2.0 s (beta.7: 0.9 s). An
   error inherited from a master is listed once, on the master, so `warning_count` can be lower
   than in beta.8. Written files are unchanged.
+- **Older theme colours (#87):** fills written as `THEME("AccentColor3")` and the like, on
+  shapes that carry the older per-shape colour setting (`User.msvThemeColors`), drew with
+  the wrong accents (teal and purple where Visio draws blues). They now use that colour set.
+  All 56 older colour sets are covered, for accent, background, shadow, fill, line and text
+  colours.
+- **Gradient direction (#87):** linear gradients with three or more stops, and theme gradients,
+  ran upside down when the angle had a vertical part. A 90 degree fill now starts at the top,
+  as in Visio. Horizontal gradients look the same.
+- **Page grid spacing stored as inherited (#87):** a page cell saved with a value and
+  `F="Inh"` was read as its default (0 for the grid spacing), which moved connection points
+  snapped to the grid and their connector ends, and raised `#DIV/0!`. The saved value is used.
 - **Docs:** `warnings` in a save reply lists at most 100 recovery warnings; `warning_count` is
   the full count.
 

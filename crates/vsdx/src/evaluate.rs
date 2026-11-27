@@ -2985,6 +2985,26 @@ mod tests {
         e.clear_cache();
         assert_eq!(e.evaluate(scope, "CycleB"), Value::Error(Error::Cycle));
     }
+    /// Native control: ThePage!YGridSpacing stored as V with F="Inh" reports the stored
+    /// result, and FLOOR(...,ThePage!YGridSpacing) on a shape recalculates with it.
+    /// https://learn.microsoft.com/en-us/office/client-developer/visio/cell-elementvisio-xml
+    #[test]
+    fn page_sheet_inh_cell_keeps_its_stored_value() {
+        let mut doc = fixture();
+        let mut grid = cell("YGridSpacing", "0.09842519685039369", Some("Inh"));
+        grid.units = Some("MM".into());
+        doc.pages[0].sheet.cells.push(grid);
+        doc.pages[0].sheet.cells.push(cell("XRulerOrigin", "1.5", Some("Inh")));
+        doc.pages[0].shapes[0].sheet.cells.push(cell("Snapped", "0", Some("FLOOR(0.45,ThePage!YGridSpacing)")));
+        // A shape cell stored the same way still takes the built-in default formula.
+        doc.pages[0].shapes[0].sheet.cells.push(cell("YGridSpacing", "0.5", Some("Inh")));
+        let mut e = Evaluator::new(&doc).unwrap();
+        let near = |value: Value, expected: f64| (value.numeric().unwrap() - expected).abs() < 1e-12;
+        assert!(near(e.evaluate(Scope::Page(7), "YGridSpacing"), 0.09842519685039369));
+        assert!(near(e.evaluate(Scope::Page(7), "XRulerOrigin"), 1.5));
+        assert!(near(e.evaluate(Scope::PageShape { page: 7, shape: 1 }, "Snapped"), 0.39370078740157477));
+        assert!(near(e.evaluate(Scope::PageShape { page: 7, shape: 1 }, "YGridSpacing"), 0.));
+    }
     #[test]
     fn palette_font_tables_and_cached_color_font_values() {
         let doc = fixture();

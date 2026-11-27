@@ -353,3 +353,57 @@ fn nonnumeric_colours_do_not_claim_missing_palette_recovery() {
     assert_eq!(evaluator.color_rgb(scope, "TextBkgnd"), None);
     assert_eq!(evaluator.take_fallback_warnings(), (vec![], 0));
 }
+
+/// Measured AccentColor3, FillColor and LineColor of legacy colour set 9.
+const SET9: ([u8; 3], [u8; 3], [u8; 3]) = ([117, 146, 213], [202, 184, 111], [82, 80, 86]);
+
+/// A legacy colour selector supplies the accent colours from the measured colour sets.
+/// Native control: three fills of MSOTINT(THEME("AccentColor3" or "AccentColor4"),80 or 40).
+/// https://learn.microsoft.com/en-us/office/client-developer/visio/theme-function
+#[test]
+fn legacy_selector_accents_use_measured_set_or_keep_the_saved_colour() {
+    let doc = document(true);
+    let themes = misterdiagram_theme::Themes::from_document(&doc).unwrap();
+    let mut e = Evaluator::new(&doc).unwrap().with_theme_host(&themes);
+    let s = Scope::PageShape { page: 0, shape: 1 };
+    for (formula, rgb) in [
+        ("THEMEGUARD(MSOTINT(THEME(\"AccentColor4\"),80))", [219, 224, 239]),
+        ("THEMEGUARD(MSOTINT(THEME(\"AccentColor3\"),80))", [225, 235, 243]),
+        ("THEMEGUARD(MSOTINT(THEME(\"AccentColor3\"),40))", [166, 195, 221]),
+        ("THEME(\"AccentColor\")", [234, 150, 81]),
+        ("THEME(\"AccentColor2\")", [179, 194, 131]),
+        ("THEME(\"AccentColor5\")", [137, 118, 172]),
+        ("THEME(\"BackgroundColor\")", [255, 255, 255]),
+    ] {
+        e.set_formula(s, "FillForegnd", formula).unwrap();
+        assert_eq!(e.color_rgb(s, "FillForegnd"), Some(rgb), "{formula}");
+    }
+    assert_eq!(e.color_rgb(s, "FillForegnd"), Some([255, 255, 255]));
+    e.set_formula(s, "FillForegnd", "THEME(\"ShadowColor\")").unwrap();
+    assert_eq!(e.color_rgb(s, "FillForegnd"), Some([205, 205, 205]));
+    // Another measured set supplies its own accents, fill and line colours.
+    e.set_formula(s, "User.msvThemeColors", "9").unwrap();
+    for (formula, rgb) in [("THEME(\"AccentColor3\")", SET9.0), ("THEME(\"FillColor\")", SET9.1), ("THEME(\"LineColor\")", SET9.2)] {
+        e.set_formula(s, "FillForegnd", formula).unwrap();
+        assert_eq!(e.color_rgb(s, "FillForegnd"), Some(rgb), "{formula}");
+    }
+    // Selector 0 and a missing selector keep the no-theme accents.
+    e.set_formula(s, "User.msvThemeColors", "0").unwrap();
+    e.set_formula(s, "FillForegnd", "THEME(\"AccentColor4\")").unwrap();
+    assert_eq!(e.color_rgb(s, "FillForegnd"), Some([75, 172, 198]));
+    let plain = document(false);
+    let themes = misterdiagram_theme::Themes::from_document(&plain).unwrap();
+    let mut e = Evaluator::new(&plain).unwrap().with_theme_host(&themes);
+    e.set_formula(s, "FillForegnd", "THEME(\"AccentColor4\")").unwrap();
+    assert_eq!(e.color_rgb(s, "FillForegnd"), Some([75, 172, 198]));
+    // An unmeasured selector keeps the colour saved in the file.
+    let mut doc = document(true);
+    let c = doc.pages[0].shapes[0].sheet.cells.iter_mut().find(|c| c.name == "FillForegnd").unwrap();
+    c.formula = Some("THEMEGUARD(MSOTINT(THEME(\"AccentColor4\"),80))".into());
+    let user = doc.pages[0].shapes[0].sheet.sections.iter_mut().find(|s| s.name == "User").unwrap();
+    user.rows[0].cells[0].value = Some("99".into());
+    let themes = misterdiagram_theme::Themes::from_document(&doc).unwrap();
+    let mut e = Evaluator::new(&doc).unwrap().with_theme_host(&themes);
+    assert_eq!(e.color_rgb(s, "FillForegnd"), Some([170, 187, 204]));
+    assert_eq!(e.take_fallback_warnings(), (vec![], 0));
+}

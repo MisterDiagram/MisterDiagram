@@ -186,11 +186,12 @@ impl Gradient {
             GradientGeometry::Linear => {
                 let (sin, cos) = self.angle.sin_cos();
                 if self.smooth {
-                    // Native two-row fills use a physical clockwise ramp. Keep
-                    // the established multirow/theme ramp unchanged.
+                    // Native two-row fills use a physical clockwise ramp.
                     0.5 + ((x - 0.5) * width * cos + (y - 0.5) * height * sin) / (width * cos.abs() + height * sin.abs()).max(1e-12)
                 } else {
-                    0.5 + ((x - 0.5) * cos + (0.5 - y) * sin) / (cos.abs() + sin.abs()).max(1e-12)
+                    // Measured on three and ten row fills: stop 0 sits at the top at 90 degrees,
+                    // clockwise on screen like the two-row path.
+                    0.5 + ((x - 0.5) * cos + (y - 0.5) * sin) / (cos.abs() + sin.abs()).max(1e-12)
                 }
             }
             GradientGeometry::Circle { anchor } => {

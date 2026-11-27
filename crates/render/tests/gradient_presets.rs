@@ -37,7 +37,7 @@ fn measured_presets_keep_type_anchor_and_physical_distance() {
 }
 
 /// The two-row path uses physical clockwise angles; theme slot trimming alone
-/// must not change the established multirow linear rendering contract.
+/// must not select the two-row blend.
 /// https://learn.microsoft.com/en-us/office/client-developer/visio/fillgradientangle-cell-gradient-properties-section
 #[test]
 fn two_effective_rows_select_native_blend_without_changing_theme_slots() {
@@ -179,4 +179,24 @@ fn svg_presets_match_raster_with_scale_rotation_and_nonuniform_group() {
         assert!(mad < 4., "direction {direction}: {mad}");
         assert!(!misterdiagram_render::pdf::render(&[rendered], opts).unwrap().is_empty());
     }
+}
+
+/// Native three and ten row linear fills put stop 0 at the top at 90 degrees and at
+/// the bottom at 270 degrees, clockwise on screen like the two-row fills.
+/// https://learn.microsoft.com/en-us/office/client-developer/visio/fillgradientangle-cell-gradient-properties-section
+#[test]
+fn multirow_linear_angles_run_clockwise() {
+    let g = |angle: f64| Gradient {
+        stops: vec![(0., Rgba::rgb(255, 0, 0)), (0.5, Rgba::rgb(128, 160, 128)), (1., Rgba::rgb(0, 0, 255))],
+        geometry: GradientGeometry::Linear,
+        angle: angle.to_radians(),
+        smooth: false,
+    };
+    let (top, bottom, left, right) = ((0.5, 0.1), (0.5, 0.9), (0.1, 0.5), (0.9, 0.5));
+    let red = |g: &Gradient, (x, y): (f64, f64)| g.sample_sized(x, y, 1.2, 0.8).r;
+    assert!(red(&g(90.), top) > 200 && red(&g(90.), bottom) < 60);
+    assert!(red(&g(270.), bottom) > 200 && red(&g(270.), top) < 60);
+    assert!(red(&g(0.), left) > 200 && red(&g(0.), right) < 60);
+    assert!(red(&g(180.), right) > 200 && red(&g(180.), left) < 60);
+    assert!(red(&g(45.), (0.1, 0.1)) > 200 && red(&g(45.), (0.9, 0.9)) < 60);
 }
