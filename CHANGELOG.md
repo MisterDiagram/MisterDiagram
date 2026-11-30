@@ -1,7 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-beta.9
 
+Faster saves, three colour and gradient fixes found against Visio, and formatted text that
+Visio reads correctly.
+
+- **Text with several runs or paragraphs opens correctly in Visio:** `shape.text` wrote each
+  later run and paragraph with only the cells that run set. Visio reads a missing cell in such
+  a row as zero, so later runs had size 0 and later paragraphs had line spacing 0, and the text
+  collapsed into a smear. Rows after the first now carry every cell, starting from the shape's
+  inherited format. MisterDiagram's own render was not affected.
 - **Faster save (#87):** `save` took 4 to 10 times longer in beta.8 because it evaluated every
   cell, inherited ones included, to list stored-error warnings. It now checks the cells stored
   in the file. On a 3,500 shape drawing a save went from 6.4 s to 2.0 s (beta.7: 0.9 s). An
@@ -20,6 +28,10 @@
   snapped to the grid and their connector ends, and raised `#DIV/0!`. The saved value is used.
 - **Docs:** `warnings` in a save reply lists at most 100 recovery warnings; `warning_count` is
   the full count.
+
+Each fix was measured against Visio 2021 on synthetic drawings. Known gaps are unchanged from
+beta.8: 15 of 307 real drawings still refuse edits, and a stored error is kept, not
+recalculated.
 
 ## 0.1.0-beta.8
 
