@@ -122,6 +122,20 @@ fn text_runs_properties_hyperlinks_and_formatting() {
         assert_eq!(e.evaluate(Scope::PageShape { page: 0, shape: 1 }, "Para.HorzAlign[2]").numeric().unwrap(), 2.);
         misterdiagram_model::text::TextHost::measure(&misterdiagram_text::Host, &body, Some(4.)).unwrap();
     }
+    // Visio reads a cell missing from an added formatting row as zero (Size 0, SpLine 0), so rows after
+    // the first are written whole. Witness: Visio 2021 reading the rows of a three-run drawing back.
+    {
+        let shape = s.document().pages[0].shapes.iter().find(|shape| shape.id == 1).unwrap();
+        for (section, row, complete) in [("Character", 0, false), ("Character", 1, true), ("Paragraph", 0, false), ("Paragraph", 1, true)] {
+            let rows = &shape.sheet.sections.iter().find(|v| v.name == section).unwrap().rows;
+            let names = rows.iter().find(|r| r.index == Some(row)).unwrap().cells.iter().map(|c| c.name.as_str()).collect::<Vec<_>>();
+            let all = if section == "Character" { ["FontScale", "Size", "Font", "LangID"] } else { ["SpLine", "IndLeft", "BulletFontSize", "Flags"] };
+            assert_eq!(all.iter().all(|n| names.contains(n)), complete, "{section} row {row}: {names:?}");
+            if complete {
+                assert_eq!(names.len(), if section == "Character" { 17 } else { 13 });
+            }
+        }
+    }
     run(&mut s, "format.fill", json!({"id":1,"color":"#cc0000","pattern":1,"transparency":0.25}));
     run(&mut s, "format.line", json!({"id":1,"color":"#0000cc","weight":0.02,"pattern":2,"end_arrow":4}));
     run(&mut s, "format.text", json!({"id":1,"size":18,"color":"#112233","bold":true,"align":1}));

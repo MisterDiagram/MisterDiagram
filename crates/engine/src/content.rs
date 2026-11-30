@@ -244,6 +244,94 @@ fn text_marker(shape: &mut misterdiagram_model::Shape, name: &str) {
         text.children.insert(at, XmlNode::Element(element(name, BTreeMap::from([("IX".into(), "0".into())]), vec![])));
     }
 }
+/// Every cell of a Character row, in the order Visio writes them, with the value an empty document gives.
+/// https://learn.microsoft.com/en-us/office/client-developer/visio/character-section
+const CHARACTER_ROW: &[(&str, &str)] = &[
+    ("Font", "Calibri"),
+    ("Color", "0"),
+    ("Style", "0"),
+    ("Case", "0"),
+    ("Pos", "0"),
+    ("FontScale", "1"),
+    ("Size", "0.1111111111111111"),
+    ("DblUnderline", "0"),
+    ("Overline", "0"),
+    ("Strikethru", "0"),
+    ("DoubleStrikethrough", "0"),
+    ("Letterspace", "0"),
+    ("ColorTrans", "0"),
+    ("AsianFont", "0"),
+    ("ComplexScriptFont", "0"),
+    ("ComplexScriptSize", "-1"),
+    ("LangID", "en-US"),
+];
+/// Every cell of a Paragraph row, in the order Visio writes them.
+/// https://learn.microsoft.com/en-us/office/client-developer/visio/paragraph-section
+const PARAGRAPH_ROW: &[(&str, &str)] = &[
+    ("IndFirst", "0"),
+    ("IndLeft", "0"),
+    ("IndRight", "0"),
+    ("SpLine", "-1.2"),
+    ("SpBefore", "0"),
+    ("SpAfter", "0"),
+    ("HorzAlign", "1"),
+    ("Bullet", "0"),
+    ("BulletStr", ""),
+    ("BulletFont", "0"),
+    ("BulletFontSize", "-1"),
+    ("TextPosAfterBullet", "0"),
+    ("Flags", "0"),
+];
+/// The shape's inherited row 0 of a formatting section, as a complete row.
+/// Visio reads a cell that is missing from an added row (IX 1 and up) as zero: it does not fall back to
+/// row 0, the master or the style. Witness: a row with only Size and Color, opened and re-saved by
+/// Visio 2021, comes back with `FontScale` 0 `F='No Formula'` and the run is drawn collapsed.
+fn full_row(
+    evaluator: &mut misterdiagram_vsdx::evaluate::Evaluator<'_>,
+    scope: misterdiagram_vsdx::evaluate::Scope,
+    prefix: &str,
+    names: &[(&str, &str)],
+) -> Vec<Cell> {
+    names
+        .iter()
+        .map(|(name, default)| {
+            let reference = format!("{prefix}.{name}");
+            let inherited = evaluator.cell(scope, &reference).filter(|c| c.value.is_some());
+            let formula = inherited.and_then(|c| c.formula.clone()).filter(|f| f != "Inh" && f != "No Formula");
+            // A theme tie has no references and means the same in any row. Any other inherited formula
+            // may name the master's own sheets (`Sheet.5!Width`), which a local copy would resolve on the
+            // page, so the row takes the evaluated result instead.
+            let themed = formula.as_deref().is_some_and(|f| f.eq_ignore_ascii_case("THEMEVAL()"));
+            // Faces, colours, languages and the bullet string are not plain numbers: those keep the stored value.
+            let stored = matches!(*name, "Font" | "Color" | "AsianFont" | "ComplexScriptFont" | "LangID" | "BulletStr" | "BulletFont");
+            let computed = match (&formula, themed || stored) {
+                (Some(_), false) => evaluator.evaluate(scope, &reference).numeric().ok().filter(|v| v.is_finite()).map(|v| v.to_string()),
+                _ => None,
+            };
+            Cell {
+                name: (*name).into(),
+                value: Some(computed.or_else(|| inherited.and_then(|c| c.value.clone())).unwrap_or_else(|| (*default).into())),
+                formula: formula.filter(|_| themed),
+                units: inherited.and_then(|c| c.units.clone()),
+                ..Default::default()
+            }
+        })
+        .collect()
+}
+/// Row 0 inherits cell by cell, so it keeps only what the caller set. Later rows carry every cell.
+fn added_row(index: usize, base: &[Cell], set: Vec<Cell>) -> Vec<Cell> {
+    if index == 0 {
+        return set;
+    }
+    let mut cells = base.to_vec();
+    for c in set {
+        match cells.iter_mut().find(|v| v.name == c.name) {
+            Some(old) => *old = c,
+            None => cells.push(c),
+        }
+    }
+    cells
+}
 /// https://learn.microsoft.com/en-us/office/vba/api/visio.shape.text
 /// https://learn.microsoft.com/en-us/office/client-developer/visio/cp-element-text_type-complextypevisio-xml
 /// https://learn.microsoft.com/en-us/office/client-developer/visio/pp-element-text_type-complextypevisio-xml
@@ -257,6 +345,14 @@ pub(crate) fn shape_text(s: &mut Session, p: &Value) -> Result<Value> {
         let mut paras = vec![];
         let mut children = vec![];
         let structured = p.get("paragraphs").is_some();
+        let (char_base, para_base) = if structured {
+            let sections = &mut shape_mut(&mut page_mut(doc, index)?.shapes, id)?.sheet.sections;
+            sections.retain(|s| !matches!(s.name.as_str(), "Character" | "Paragraph"));
+            let mut evaluator = misterdiagram_vsdx::evaluate::Evaluator::new(doc).map_err(operation)?;
+            (full_row(&mut evaluator, scope, "Char", CHARACTER_ROW), full_row(&mut evaluator, scope, "Para", PARAGRAPH_ROW))
+        } else {
+            (vec![], vec![])
+        };
         if let Some(paragraphs) = p.get("paragraphs") {
             let paragraphs = paragraphs
                 .as_array()
@@ -273,7 +369,7 @@ pub(crate) fn shape_text(s: &mut Session, p: &Value) -> Result<Value> {
                 }
                 paras.push(Row {
                     index: Some(u32::try_from(i).map_err(operation)?),
-                    cells: vec![cell("HorzAlign", &align.to_string(), None)],
+                    cells: added_row(i, &para_base, vec![cell("HorzAlign", &align.to_string(), None)]),
                     ..Default::default()
                 });
                 children.push(XmlNode::Element(element("pp", BTreeMap::from([("IX".into(), i.to_string())]), vec![])));
@@ -292,7 +388,7 @@ pub(crate) fn shape_text(s: &mut Session, p: &Value) -> Result<Value> {
                     }
                     let value = text(run, "text", "")?;
                     let n = chars.len();
-                    let cells = character(doc, run, 0)?;
+                    let cells = added_row(n, &char_base, character(doc, run, 0)?);
                     chars.push(Row { index: Some(u32::try_from(n).map_err(operation)?), cells, ..Default::default() });
                     children.push(XmlNode::Element(element("cp", BTreeMap::from([("IX".into(), n.to_string())]), vec![])));
                     children.push(XmlNode::Text(value.into()));
@@ -306,7 +402,6 @@ pub(crate) fn shape_text(s: &mut Session, p: &Value) -> Result<Value> {
         let shape = shape_mut(&mut page_mut(doc, index)?.shapes, id)?;
         shape.text = Some(element("Text", BTreeMap::new(), children));
         if structured {
-            shape.sheet.sections.retain(|s| !matches!(s.name.as_str(), "Character" | "Paragraph"));
             shape.sheet.sections.push(Section { name: "Character".into(), rows: chars, ..Default::default() });
             shape.sheet.sections.push(Section { name: "Paragraph".into(), rows: paras, ..Default::default() });
         }
