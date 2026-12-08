@@ -54,6 +54,147 @@ fn image(out: &mut String, pixels: &image::RgbaImage, m: Affine, nearest: bool) 
     }
     Ok(())
 }
+/// Write a stroke as a native SVG `<path stroke=...>` with one cap for both ends.
+fn native_stroke(
+    out: &mut String,
+    p: &kurbo::BezPath,
+    stroke: &kurbo::Stroke,
+    color: misterdiagram_color::Rgba,
+    dpi: f64,
+    dash_scale: f64,
+    extra: &str,
+) -> Result<(), String> {
+    let cap = match stroke.start_cap {
+        kurbo::Cap::Butt => "butt",
+        kurbo::Cap::Round => "round",
+        kurbo::Cap::Square => "square",
+    };
+    let join = match stroke.join {
+        kurbo::Join::Miter => "miter",
+        kurbo::Join::Round => "round",
+        kurbo::Join::Bevel => "bevel",
+    };
+    let dashes = stroke.dash_pattern.iter().map(|v| (v * dash_scale).to_string()).collect::<Vec<_>>().join(" ");
+    write!(out,"<path{extra} d=\"{}\" fill=\"none\" stroke=\"#{:02x}{:02x}{:02x}\" stroke-opacity=\"{}\" stroke-width=\"{}\" stroke-linecap=\"{cap}\" stroke-linejoin=\"{join}\" stroke-miterlimit=\"{}\" stroke-dasharray=\"{}\" stroke-dashoffset=\"{}\"/>",p.to_svg(),color.r,color.g,color.b,f64::from(color.a)/255.,stroke.width*dpi,stroke.miter_limit,if dashes.is_empty(){"none"}else{&dashes},stroke.dash_offset*dash_scale).map_err(|e|e.to_string())
+}
+/// A clip that turns a native stroke with a round or square cap at both ends into one with a
+/// butt end where the pen has one: it removes a box just past the butt end (0.75 pen widths
+/// out and to each side, so the whole cap is inside), and the end line is anti-aliased once,
+/// by the clip. One element, so nothing is painted twice and no seam can form. Returns the
+/// native cap and the clip path (even-odd: a rectangle round the line, minus the box). `None`
+/// keeps the outline. Taken only when kurbo's own outline (`outline`, the true picture)
+/// paints nothing in the box beyond 1/16 px past the end line, so the clip removes only the
+/// cap: no edge of the outline enters the box and the box is not inside it. That covers a
+/// line that comes back over its end, a miter spike and a join on a short last segment
+/// alike. Also needed: one open subpath; a straight segment at the butt end, whose direction
+/// is the end line for kurbo and the SVG renderer alike; and at the capped end no control arm
+/// shorter than 0.001 unit but not zero, where kurbo turns a cap by thresholds of its own.
+/// Dashes keep the outline (SVG caps every dash).
+fn butt_clip(p: &kurbo::BezPath, outline: &kurbo::BezPath, stroke: &kurbo::Stroke, dpi: f64) -> Option<(kurbo::Cap, kurbo::BezPath)> {
+    use kurbo::{Cap, PathEl, PathSeg, Point, Vec2};
+    if !stroke.dash_pattern.is_empty() {
+        return None;
+    }
+    let (cap, butt_start) = match (stroke.start_cap, stroke.end_cap) {
+        (Cap::Butt, Cap::Round | Cap::Square) => (stroke.end_cap, true),
+        (Cap::Round | Cap::Square, Cap::Butt) => (stroke.start_cap, false),
+        _ => return None,
+    };
+    let width = stroke.width * dpi;
+    if !width.is_finite() || width <= 0. {
+        return None;
+    }
+    let fine = |vs: &[Vec2]| vs.iter().all(|v| v.hypot2() == 0. || v.hypot2() >= 1e-6);
+    // Drawn segments of the one open subpath, skipped as kurbo's stroker skips them.
+    let mut segs: Vec<PathSeg> = Vec::new();
+    let mut p0: Option<Point> = None;
+    for el in p.elements() {
+        let at = match (*el, p0) {
+            (PathEl::MoveTo(q), None) => {
+                p0 = Some(q);
+                continue;
+            }
+            (PathEl::LineTo(_) | PathEl::QuadTo(..) | PathEl::CurveTo(..), Some(at)) => at,
+            _ => return None,
+        };
+        let seg = match *el {
+            PathEl::LineTo(q) => (q != at).then_some(PathSeg::Line(kurbo::Line::new(at, q))),
+            PathEl::QuadTo(a, q) => (a != at || q != at).then_some(PathSeg::Quad(kurbo::QuadBez::new(at, a, q))),
+            PathEl::CurveTo(a, b, q) => (a != at || b != at || q != at).then_some(PathSeg::Cubic(kurbo::CubicBez::new(at, a, b, q))),
+            _ => None,
+        };
+        segs.extend(seg);
+        p0 = el.end_point();
+    }
+    let (butt_seg, drawn_seg) = if butt_start { (segs.first()?, segs.last()?) } else { (segs.last()?, segs.first()?) };
+    let arms: Vec<Vec2> = match *drawn_seg {
+        PathSeg::Line(l) => vec![l.p1 - l.p0],
+        PathSeg::Quad(q) => vec![q.p1 - q.p0, q.p2 - q.p1, q.p2 - q.p0],
+        PathSeg::Cubic(c) => vec![c.p1 - c.p0, c.p2 - c.p0, c.p3 - c.p2, c.p3 - c.p1, c.p3 - c.p0],
+    };
+    if !fine(&arms) {
+        return None;
+    }
+    let PathSeg::Line(line) = *butt_seg else {
+        return None;
+    };
+    let (end, inner) = if butt_start { (line.p0, line.p1) } else { (line.p1, line.p0) };
+    let out = (end - inner) / end.distance(inner);
+    let across = Vec2::new(-out.y, out.x);
+    let reach = 0.75 * width;
+    // The box in its own frame: a along `out` from the end line, b across.
+    let frame = |q: Point| ((q - end).dot(out), (q - end).dot(across));
+    let (a0, a1, b0, b1) = (1. / 16., reach, -reach, reach);
+    // Liang-Barsky: does the edge from `q0` to `q1` meet the box?
+    let meets = |q0: Point, q1: Point| {
+        let ((x0, y0), (x1, y1)) = (frame(q0), frame(q1));
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let (mut t0, mut t1) = (0f64, 1f64);
+        [(-dx, x0 - a0), (dx, a1 - x0), (-dy, y0 - b0), (dy, b1 - y0)].iter().all(|&(pp, qq)| {
+            if pp == 0. {
+                return qq >= 0.;
+            }
+            let r = qq / pp;
+            if pp < 0. {
+                t0 = t0.max(r);
+            } else {
+                t1 = t1.min(r);
+            }
+            t0 <= t1
+        })
+    };
+    // Every edge, the closing ones included: kurbo draws a square cap's last side with one.
+    let mut enters = false;
+    let (mut start, mut last) = (Point::ZERO, Point::ZERO);
+    kurbo::flatten(outline.elements().iter().copied(), 1e-2, |el| match el {
+        PathEl::MoveTo(q) => (start, last) = (q, q),
+        PathEl::LineTo(q) => {
+            enters |= meets(last, q);
+            last = q;
+        }
+        PathEl::ClosePath => {
+            enters |= meets(last, start);
+            last = start;
+        }
+        _ => {}
+    });
+    let centre = end + out * (0.5 * (a0 + a1));
+    if enters || kurbo::Shape::winding(outline, centre) != 0 {
+        return None;
+    }
+    // Round everything the stroke can paint: miter joins reach miter_limit half widths out.
+    let pad = width * stroke.miter_limit.max(1.) + 2.;
+    if !pad.is_finite() {
+        return None;
+    }
+    let mut clip = kurbo::Shape::to_path(&kurbo::Shape::bounding_box(p).inflate(pad, pad), 1e-3);
+    clip.move_to(end + across * reach);
+    clip.line_to(end + across * reach + out * reach);
+    clip.line_to(end - across * reach + out * reach);
+    clip.line_to(end - across * reach);
+    clip.close_path();
+    Some((cap, clip))
+}
 pub fn render(scene: &Scene, options: Options) -> Result<String, String> {
     let (w, h, view) = if options.fit {
         let (w, h, view) = scene.fit_canvas(options)?;
@@ -147,22 +288,25 @@ pub fn render(scene: &Scene, options: Options) -> Result<String, String> {
                 // Native SVG strokes avoid overlapping offset contours on narrow closed paths.
                 // Keep distinct marker-side caps through the shared outline fallback.
                 // https://learn.microsoft.com/en-us/office/client-developer/visio/lineweight-cell-line-format-section
+                let dash_scale = view.determinant().abs().sqrt();
                 if stroke.start_cap != stroke.end_cap {
-                    path(&mut out, &crate::scene::stroke_path(p, &stroke, view, dpi), *color);
+                    let traced = crate::scene::stroke_path(p, &stroke, view, dpi);
+                    let mut outline = String::new();
+                    path(&mut outline, &traced, *color);
+                    // Caps that differ: one native stroke with the other cap at both ends, clipped
+                    // square at the butt end, covers what the outline covers. Keep whichever is
+                    // shorter: the outline of a curved or many-vertex line can run to hundreds
+                    // of KB (MisterDiagram#87, 2026-12-05).
+                    let mut native = String::new();
+                    if let Some((cap, clip)) = butt_clip(&(view * p), &traced, &stroke, dpi) {
+                        write!(native, "<defs><clipPath id=\"m{i}\"><path clip-rule=\"evenodd\" d=\"{}\"/></clipPath></defs>", clip.to_svg())
+                            .map_err(|e| e.to_string())?;
+                        let capped = stroke.clone().with_caps(cap);
+                        native_stroke(&mut native, &(view * p), &capped, *color, dpi, dash_scale, &format!(" clip-path=\"url(#m{i})\""))?;
+                    }
+                    out.push_str(if !native.is_empty() && native.len() < outline.len() { &native } else { &outline });
                 } else {
-                    let cap = match stroke.start_cap {
-                        kurbo::Cap::Butt => "butt",
-                        kurbo::Cap::Round => "round",
-                        kurbo::Cap::Square => "square",
-                    };
-                    let join = match stroke.join {
-                        kurbo::Join::Miter => "miter",
-                        kurbo::Join::Round => "round",
-                        kurbo::Join::Bevel => "bevel",
-                    };
-                    let dash_scale = view.determinant().abs().sqrt();
-                    let dashes = stroke.dash_pattern.iter().map(|v| (v * dash_scale).to_string()).collect::<Vec<_>>().join(" ");
-                    write!(out,"<path d=\"{}\" fill=\"none\" stroke=\"#{:02x}{:02x}{:02x}\" stroke-opacity=\"{}\" stroke-width=\"{}\" stroke-linecap=\"{cap}\" stroke-linejoin=\"{join}\" stroke-miterlimit=\"{}\" stroke-dasharray=\"{}\" stroke-dashoffset=\"{}\"/>",(view*p).to_svg(),color.r,color.g,color.b,f64::from(color.a)/255.,stroke.width*dpi,stroke.miter_limit,if dashes.is_empty(){"none"}else{&dashes},stroke.dash_offset*dash_scale).map_err(|e|e.to_string())?;
+                    native_stroke(&mut out, &(view * p), &stroke, *color, dpi, dash_scale, "")?;
                 }
             }
             Op::Image { pixels, transform } | Op::RasterImage { pixels, transform } => image(&mut out, pixels, view * *transform, false)?,
