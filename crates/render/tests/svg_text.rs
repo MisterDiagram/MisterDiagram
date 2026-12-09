@@ -289,7 +289,22 @@ fn round_bullets_use_raster_outlines_and_keep_text_gaps() {
         bullets.decos.clear();
         let expected = text_paths(&bullets, s.canvas(Options::default()).unwrap().2 * *transform);
         for (node, (path, color)) in paths.iter().zip(expected) {
-            assert_eq!(node.attribute("d"), Some(path.to_svg().as_str()));
+            // Path data is rounded to 0.001 canvas unit (MisterDiagram#87): every coordinate is
+            // within half a step of the exact one.
+            let written = kurbo::BezPath::from_svg(node.attribute("d").unwrap()).unwrap();
+            assert_eq!(written.elements().len(), path.elements().len());
+            for (w, e) in written.elements().iter().zip(path.elements()) {
+                assert_eq!(std::mem::discriminant(w), std::mem::discriminant(e));
+                let pts = |el: &kurbo::PathEl| match *el {
+                    kurbo::PathEl::MoveTo(a) | kurbo::PathEl::LineTo(a) => vec![a],
+                    kurbo::PathEl::QuadTo(a, b) => vec![a, b],
+                    kurbo::PathEl::CurveTo(a, b, c) => vec![a, b, c],
+                    kurbo::PathEl::ClosePath => vec![],
+                };
+                for (a, b) in pts(w).into_iter().zip(pts(e)) {
+                    assert!((a.x - b.x).abs() <= 0.0005 + 1e-9 && (a.y - b.y).abs() <= 0.0005 + 1e-9, "{a:?} {b:?}");
+                }
+            }
             assert_eq!(node.attribute("fill"), Some("#2a5082"));
             assert_eq!(node.attribute("fill-opacity").unwrap().parse::<f64>().unwrap(), f64::from(color.a) / 255.);
             assert!(!node.ancestors().any(|n| n.has_tag_name("text")));

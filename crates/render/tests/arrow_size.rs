@@ -147,9 +147,12 @@ fn hairline_geometry_is_fixed_in_points_and_keeps_native_svg_exception() {
         let (_, _, view) = s.canvas(o).unwrap();
         let filled: Vec<_> = doc.descendants().filter(|n| n.has_tag_name("path") && n.attribute("fill") == Some("#000000")).collect();
         assert_eq!(filled.len(), 2);
+        // SVG path data is rounded to 0.001 canvas unit (MisterDiagram#87), so the width read
+        // back is exact to two such steps, one at each side.
+        let step = 0.001 / view.determinant().abs().sqrt() * 72.;
         for marker in filled {
             let p = kurbo::BezPath::from_svg(marker.attribute("d").unwrap()).unwrap();
-            assert!(((view.inverse() * p).bounding_box().width() * 72. - 9.81).abs() < 1e-8);
+            assert!(((view.inverse() * p).bounding_box().width() * 72. - 9.81).abs() <= 2. * step + 1e-9);
         }
         assert!(!raster::render(&s, o).unwrap().is_empty());
         assert!(pdf::render(&[s], o).unwrap().starts_with(b"%PDF"));

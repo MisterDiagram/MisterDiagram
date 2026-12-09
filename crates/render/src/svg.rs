@@ -10,12 +10,36 @@ fn matrix(m: Affine) -> String {
     let [a, b, c, d, e, f] = m.as_coeffs();
     format!("matrix({a} {b} {c} {d} {e} {f})")
 }
+/// A canvas-space path with every coordinate rounded to 0.001 canvas unit (a thousandth of a
+/// point on a page or fitted canvas). Full f64 digits were about half the bytes of a typical
+/// file and no viewer resolves them (MisterDiagram#87, 2026-12-09). Negative zero prints as 0.
+/// Rounding is idempotent, so a path rounded before analysis prints unchanged.
+fn rounded(p: &kurbo::BezPath) -> kurbo::BezPath {
+    // At 1e12 and above a thousandth is near the f64 step and a second rounding can move the
+    // value again, so such coordinates (far past any canvas) are written as they are.
+    let q = |v: f64| if v.abs() < 1e12 { (v * 1000.).round() / 1000. + 0. } else { v };
+    let r = |pt: kurbo::Point| kurbo::Point::new(q(pt.x), q(pt.y));
+    p.elements()
+        .iter()
+        .map(|el| match *el {
+            kurbo::PathEl::MoveTo(a) => kurbo::PathEl::MoveTo(r(a)),
+            kurbo::PathEl::LineTo(a) => kurbo::PathEl::LineTo(r(a)),
+            kurbo::PathEl::QuadTo(a, b) => kurbo::PathEl::QuadTo(r(a), r(b)),
+            kurbo::PathEl::CurveTo(a, b, c) => kurbo::PathEl::CurveTo(r(a), r(b), r(c)),
+            kurbo::PathEl::ClosePath => kurbo::PathEl::ClosePath,
+        })
+        .collect()
+}
+/// SVG path data for a canvas-space path, rounded as [`rounded`] does.
+pub(crate) fn d(p: &kurbo::BezPath) -> String {
+    rounded(p).to_svg()
+}
 fn path(out: &mut String, p: &kurbo::BezPath, c: misterdiagram_color::Rgba) {
     fill_path(out, p, c, false);
 }
 fn fill_path(out: &mut String, p: &kurbo::BezPath, c: misterdiagram_color::Rgba, even_odd: bool) {
     let rule = if even_odd { r#" fill-rule="evenodd""# } else { "" };
-    let _ = write!(out, "<path{rule} d=\"{}\" fill=\"#{:02x}{:02x}{:02x}\" fill-opacity=\"{}\"/>", p.to_svg(), c.r, c.g, c.b, f64::from(c.a) / 255.);
+    let _ = write!(out, "<path{rule} d=\"{}\" fill=\"#{:02x}{:02x}{:02x}\" fill-opacity=\"{}\"/>", d(p), c.r, c.g, c.b, f64::from(c.a) / 255.);
 }
 fn image(out: &mut String, pixels: &image::RgbaImage, m: Affine, nearest: bool) -> Result<(), String> {
     let bordered;
@@ -75,7 +99,7 @@ fn native_stroke(
         kurbo::Join::Bevel => "bevel",
     };
     let dashes = stroke.dash_pattern.iter().map(|v| (v * dash_scale).to_string()).collect::<Vec<_>>().join(" ");
-    write!(out,"<path{extra} d=\"{}\" fill=\"none\" stroke=\"#{:02x}{:02x}{:02x}\" stroke-opacity=\"{}\" stroke-width=\"{}\" stroke-linecap=\"{cap}\" stroke-linejoin=\"{join}\" stroke-miterlimit=\"{}\" stroke-dasharray=\"{}\" stroke-dashoffset=\"{}\"/>",p.to_svg(),color.r,color.g,color.b,f64::from(color.a)/255.,stroke.width*dpi,stroke.miter_limit,if dashes.is_empty(){"none"}else{&dashes},stroke.dash_offset*dash_scale).map_err(|e|e.to_string())
+    write!(out,"<path{extra} d=\"{}\" fill=\"none\" stroke=\"#{:02x}{:02x}{:02x}\" stroke-opacity=\"{}\" stroke-width=\"{}\" stroke-linecap=\"{cap}\" stroke-linejoin=\"{join}\" stroke-miterlimit=\"{}\" stroke-dasharray=\"{}\" stroke-dashoffset=\"{}\"/>",d(p),color.r,color.g,color.b,f64::from(color.a)/255.,stroke.width*dpi,stroke.miter_limit,if dashes.is_empty(){"none"}else{&dashes},stroke.dash_offset*dash_scale).map_err(|e|e.to_string())
 }
 /// A clip that turns a native stroke with a round or square cap at both ends into one with a
 /// butt end where the pen has one: it removes a box just past the butt end (0.75 pen widths
@@ -258,7 +282,7 @@ pub fn render(scene: &Scene, options: Options) -> Result<String, String> {
                     out,
                     "<defs><clipPath id=\"c{i}\"><path clip-rule=\"{}\" d=\"{}\"/></clipPath></defs><g clip-path=\"url(#c{i})\">",
                     if *even_odd { "evenodd" } else { "nonzero" },
-                    (view * p).to_svg()
+                    d(&(view * p))
                 )
                 .map_err(|e| e.to_string())?;
             }
@@ -271,7 +295,7 @@ pub fn render(scene: &Scene, options: Options) -> Result<String, String> {
                         out,
                         "<defs><clipPath id=\"p{i}\"><path clip-rule=\"{}\" d=\"{}\"/></clipPath></defs><g clip-path=\"url(#p{i})\">",
                         if *even_odd { "evenodd" } else { "nonzero" },
-                        (view * p).to_svg()
+                        d(&(view * p))
                     )
                     .map_err(|e| e.to_string())?;
                     let m = if options.page_canvas || options.fit { view * pattern_view.inverse() * m } else { m };
@@ -297,12 +321,17 @@ pub fn render(scene: &Scene, options: Options) -> Result<String, String> {
                     // square at the butt end, covers what the outline covers. Keep whichever is
                     // shorter: the outline of a curved or many-vertex line can run to hundreds
                     // of KB (MisterDiagram#87, 2026-12-05).
+                    // Native only when the exact path and the rounded one both qualify: the
+                    // exact path keeps every refusal (a near-zero arm rounds to none), and the
+                    // clip comes from the rounded path, the geometry the viewer strokes.
+                    let exact = view * p;
+                    let vp = rounded(&exact);
                     let mut native = String::new();
-                    if let Some((cap, clip)) = butt_clip(&(view * p), &traced, &stroke, dpi) {
-                        write!(native, "<defs><clipPath id=\"m{i}\"><path clip-rule=\"evenodd\" d=\"{}\"/></clipPath></defs>", clip.to_svg())
+                    if let Some((cap, clip)) = butt_clip(&exact, &traced, &stroke, dpi).and_then(|_| butt_clip(&vp, &traced, &stroke, dpi)) {
+                        write!(native, "<defs><clipPath id=\"m{i}\"><path clip-rule=\"evenodd\" d=\"{}\"/></clipPath></defs>", d(&clip))
                             .map_err(|e| e.to_string())?;
                         let capped = stroke.clone().with_caps(cap);
-                        native_stroke(&mut native, &(view * p), &capped, *color, dpi, dash_scale, &format!(" clip-path=\"url(#m{i})\""))?;
+                        native_stroke(&mut native, &vp, &capped, *color, dpi, dash_scale, &format!(" clip-path=\"url(#m{i})\""))?;
                     }
                     out.push_str(if !native.is_empty() && native.len() < outline.len() { &native } else { &outline });
                 } else {
@@ -353,4 +382,22 @@ pub fn warnings(scene: &Scene, options: Options) -> Vec<String> {
         .into_iter()
         .map(|((_, shape), count)| format!("shape {shape}: {count} metafile text records kept as outlines (symbol font or glyph indexes)"))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    /// Rounding is idempotent up to and past the 1e12 cut-off, including the value a reviewer
+    /// found moving on a second pass, and keeps NaN and infinities as they are.
+    #[test]
+    fn rounding_is_idempotent() {
+        for v in [0.1 + 0.2, -0.0004, 191.22384110440083, 999_999_999_999.999_4, 1e12, -4_475_245_562_052.979_5, 1e300, f64::INFINITY] {
+            let mut p = kurbo::BezPath::new();
+            p.move_to((v, -v));
+            let once = super::rounded(&p);
+            assert_eq!(super::rounded(&once).to_svg(), once.to_svg(), "{v}");
+        }
+        let mut p = kurbo::BezPath::new();
+        p.move_to((f64::NAN, -0.0004));
+        assert_eq!(super::d(&p), "MNaN,0");
+    }
 }

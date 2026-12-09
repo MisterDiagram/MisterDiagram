@@ -155,7 +155,11 @@ fn svg_thin_closed_stroke_matches_the_raster_pen() {
     resvg::render(&tree, resvg::tiny_skia::Transform::identity(), &mut pixels.as_mut());
     let error: u64 = png.pixels().zip(pixels.pixels()).map(|(a, b)| u64::from(a.0[0].abs_diff(b.red()))).sum();
     let mad = error as f64 / (f64::from(png.width()) * f64::from(png.height()));
-    assert!(mad < 1., "thin closed stroke backend MAD={mad}");
+    // 0.974 with full-precision path data; 1.090 since it is rounded to 0.001 px
+    // (MisterDiagram#87): the edges sat on the 1/32 px grid and now sit 0.00025 px off it,
+    // which flips tiny-skia's fixed sample rows along the 72 px edges. The traced outline,
+    // which this test was written against, measures 0.960 here.
+    assert!(mad < 1.2, "thin closed stroke backend MAD={mad}");
 }
 
 /// A pen with a butt end and a round end (an arrowhead on one end only) on a many-vertex
@@ -195,15 +199,27 @@ fn svg_mixed_caps_use_a_native_stroke_when_shorter_and_match_the_raster_pen() {
     let mut tail = straight_ends.clone();
     tail.line_to((2.5 + 0.4375 / 96., y_end));
     tail.line_to((2.5 + 0.5 / 96., y_end));
+    // The first leg is a shallow wave (0.03 in, clear of the butt-end box), so the native form
+    // stays the shorter one now that path data is rounded.
     let mut hook = kurbo::BezPath::new();
     hook.move_to((0.3, 0.6));
+    for i in 1..100 {
+        let t = f64::from(i) / 100.;
+        hook.line_to((0.3 + 1.6 * t, 0.6 + 0.03 * (t * 6. * std::f64::consts::PI).sin()));
+    }
     hook.line_to((1.9, 0.6));
     hook.line_to((1.9, 0.9));
     hook.line_to((0.6, 0.9));
     // Comes back to 2.4 pen widths (0.4 in) from its butt end on two sides: clear of the box,
     // so still native.
+    // A zigzag lead-in at the round end, far from the butt end, keeps the native form the
+    // shorter one now that path data is rounded (the bare four-segment outline is shorter).
     let mut return_past = kurbo::BezPath::new();
-    return_past.move_to((1.0, 1.0));
+    return_past.move_to((1.0, 1.9));
+    for i in 1..40 {
+        return_past.line_to((1.0 + 0.05 * f64::from(i % 2), 1.9 - 0.9 * f64::from(i) / 40.));
+    }
+    return_past.line_to((1.0, 1.0));
     return_past.line_to((1.0, 0.2));
     return_past.line_to((0.1, 0.2));
     return_past.line_to((0.1, 0.6));
@@ -375,4 +391,92 @@ fn svg_mixed_caps_use_a_native_stroke_when_shorter_and_match_the_raster_pen() {
     }
     let dashed = svg::render(&scene_with(&straight_ends, black, &[6. / 72., 3. / 72.], false), options).unwrap();
     assert!(!dashed.contains("stroke-linecap"), "a dashed pen keeps the outline");
+}
+
+/// SVG path data carries each coordinate rounded to 0.001 canvas unit, a thousandth of a point
+/// on the page canvas: full f64 digits were about half the bytes of a typical file
+/// (MisterDiagram#87, 2026-12-09). Fills, clips and both stroke forms are rounded, `-0` prints
+/// as `0`, and the picture still matches the raster pen. A mixed-cap stroke takes the clipped
+/// native form only when the exact and the rounded path both qualify: an end arm of 1e-9 in
+/// rounds to nothing but still keeps the outline.
+#[test]
+fn svg_path_data_rounds_coordinates_to_a_thousandth() {
+    use misterdiagram_color::Rgba;
+    use misterdiagram_render::scene::{Op, Paint, Scene};
+    let s = 1. / 7.;
+    let mut wave = kurbo::BezPath::new();
+    wave.move_to((0.5 + s, 1.0));
+    wave.line_to((1.0 + s, 1.0));
+    for i in 1..=60 {
+        let t = f64::from(i) / 60.;
+        wave.line_to((1.0 + s + 1.4 * t, 1.0 + 0.2 * (t * 9.).sin()));
+    }
+    let y_end = 1.0 + 0.2 * 9f64.sin();
+    wave.line_to((3.0, y_end));
+    let mut tiny_end = wave.clone();
+    tiny_end.quad_to((3.0 + 10. / 72., y_end + 1e-9), (3.0 + 10. / 72., y_end));
+    let mixed = kurbo::Stroke::new(12. / 72.).with_caps(kurbo::Cap::Round).with_join(kurbo::Join::Round).with_start_cap(kurbo::Cap::Butt);
+    let scene_of = |line: &kurbo::BezPath| Scene {
+        fit_empty: false,
+        pdf_strokes: Default::default(),
+        warnings: vec![],
+        ops: vec![
+            Op::Clip { path: kurbo::Shape::to_path(&kurbo::Rect::new(-1e-6, 0.2, 3.6, 2.0), 1e-5), even_odd: false },
+            Op::Path {
+                even_odd: false,
+                path: kurbo::Shape::to_path(&kurbo::Rect::new(s, s, 2. * s, 2. * s), 1e-5),
+                paint: Paint::Solid(Rgba::BLACK),
+            },
+            Op::Stroke {
+                path: kurbo::Shape::to_path(&kurbo::Rect::new(0.2 + s, 1.5, 3.2, 1.9), 1e-5),
+                stroke: kurbo::Stroke::new(3. / 72.),
+                color: Rgba::BLACK,
+            },
+            Op::Stroke { path: line.clone(), stroke: mixed.clone(), color: Rgba::BLACK },
+            Op::Pop,
+        ],
+        bounds: kurbo::Rect::new(0., 0., 3.6, 2.1),
+        page_size: (8.5, 11.),
+    };
+    let numbers = |xml: &str| -> Vec<String> {
+        xml.split(" d=\"")
+            .skip(1)
+            .flat_map(|rest| {
+                rest.split('"')
+                    .next()
+                    .unwrap_or_default()
+                    .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    let page = scene::Options { page_canvas: true, ..scene::Options::default() };
+    for options in [scene::Options::default(), page, scene::Options { fit: true, ..page }] {
+        let xml = svg::render(&scene_of(&wave), options).unwrap();
+        let all = numbers(&xml);
+        assert!(all.len() > 100, "path data found: {}", all.len());
+        for n in &all {
+            let decimals = n.split_once('.').map_or(0, |(_, f)| f.len());
+            assert!(decimals <= 3 && n != "-0" && n.parse::<f64>().is_ok(), "path number {n} in {xml}");
+        }
+        assert_eq!(xml.matches("clip-path=\"url(#m").count(), 1, "the mixed-cap stroke stays native: {xml}");
+        let tiny = svg::render(&scene_of(&tiny_end), options).unwrap();
+        assert_eq!(tiny.matches("clip-path=\"url(#m").count(), 0, "a 1e-9 in end arm keeps the outline");
+        if !options.page_canvas {
+            let png = raster::render(&scene_of(&wave), options).unwrap();
+            let tree = resvg::usvg::Tree::from_str(&xml, &svg_fonts::options()).unwrap();
+            let mut pixels = resvg::tiny_skia::Pixmap::new(png.width(), png.height()).unwrap();
+            pixels.fill(resvg::tiny_skia::Color::WHITE);
+            resvg::render(&tree, resvg::tiny_skia::Transform::identity(), &mut pixels.as_mut());
+            let diffs: Vec<u8> = png.pixels().zip(pixels.pixels()).map(|(a, b)| a.0[0].abs_diff(b.red())).collect();
+            let mad = diffs.iter().map(|d| u64::from(*d)).sum::<u64>() as f64 / diffs.len() as f64;
+            assert!(mad < 1., "backend MAD={mad}");
+        }
+    }
+    // The page canvas is in points: a 1/7 in square at 72 pt/in, y up from the 11 in page.
+    let xml = svg::render(&scene_of(&wave), page).unwrap();
+    assert!(xml.contains("d=\"M10.286,781.714 L20.571,781.714 L20.571,771.429 L10.286,771.429 Z\""), "{xml}");
+    assert!(xml.contains("d=\"M0,777.6 "), "-0 prints as 0: {xml}");
 }

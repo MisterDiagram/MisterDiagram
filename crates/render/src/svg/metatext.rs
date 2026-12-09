@@ -30,7 +30,7 @@ fn write_limited(out: &mut String, record: &MetaText, view: Affine, id: usize, n
             out,
             "<defs><clipPath id=\"mt{id}c{j}\"><path clip-rule=\"{}\" d=\"{}\"/></clipPath></defs><g clip-path=\"url(#mt{id}c{j})\">",
             if *even_odd { "evenodd" } else { "nonzero" },
-            (view * path).to_svg()
+            super::d(&(view * path))
         )
         .map_err(|e| e.to_string())?;
         groups += 1;
