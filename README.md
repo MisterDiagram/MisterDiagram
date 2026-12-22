@@ -34,7 +34,7 @@ these open-source projects have one (the ones I know of, in alphabetical order):
 
 - [DiaCraft](https://github.com/intergrado/diacraft): desktop and browser editor for Visio and
   OpenDocument drawings, with a CLI and an MCP server.
-- [LayoutCraft](https://github.com/taron-sys/LayoutCraft): desktop editor that opens Visio
+- [LayoutCraft](https://github.com/robinl-sys/LayoutCraft): desktop editor that opens Visio
   (including older `.vsd`), draw.io and Excalidraw files, with an MCP server.
 - [Tarahi](https://github.com/baradhili/Tarahi): desktop editor in the style of Visio 2016, with
   a CLI.
