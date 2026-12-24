@@ -55,7 +55,7 @@ impl Group {
                 different += n * fraction;
             }
         }
-        (pixels > 0.).then(|| different / pixels)
+        (pixels > 0.).then_some(different / pixels)
     }
     pub fn passed(&self, text: bool) -> bool {
         let (mad, fraction) = if text { (TEXT_MAD, TEXT_FRACTION) } else { (NON_TEXT_MAD, NON_TEXT_FRACTION) };
