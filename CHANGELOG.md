@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-beta.11
+
+Links in exports, and a fix for a way to lose unsaved work.
 
 - **Links survive export:** shape hyperlinks now work in SVG, PDF and PowerPoint exports. Links to
   another page of the drawing work in PDF and PowerPoint. A link that can't be kept, such as a page
@@ -22,6 +24,8 @@
 
 The fixes came from reading Brian Murdock's fork (bmurdock/bjm-MisterDiagram), which found the first
 three and pointed at the fourth. Its hyperlink export prompted ours.
+
+Known gaps are unchanged from beta.10.
 
 ## 0.1.0-beta.10
 

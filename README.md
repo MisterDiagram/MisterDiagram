@@ -16,8 +16,8 @@ It reads and writes Visio drawings, stencils and templates, renders them to PNG,
 and exports them to PowerPoint. Each claim below has been measured against what Visio 2021 (and
 PowerPoint 2021, for the export) does with the same file.
 
-**Download:** [MisterDiagram 0.1.0-beta.10](https://github.com/MisterDiagram/MisterDiagram/releases/tag/v0.1.0-beta.10),
-the tenth beta (smaller SVG files, a security update for the JSON parser), for macOS
+**Download:** [MisterDiagram 0.1.0-beta.11](https://github.com/MisterDiagram/MisterDiagram/releases/tag/v0.1.0-beta.11),
+the eleventh beta (links in exports, a fix for losing unsaved work), for macOS
 (universal), Windows (x64 and arm64) and Linux (x64 and arm64). The
 binaries are unsigned; [docs/install.md](docs/install.md) covers checksums, the first-run
 warnings and MCP setup. Testers wanted: see [below](#testers-wanted).
@@ -81,14 +81,14 @@ shapes, search and open stencils, drop masters, connect shapes, read and set Sha
 and run any engine command or a batch of them. [docs/mcp.md](docs/mcp.md) lists them with examples, including the office, SAN and
 fabric drawings the tests build.
 
-## What works today (2026-12-24, 0.1.0-beta.10)
+## What works today (2026-12-24, 0.1.0-beta.11)
 
 - **Open** .vsdx, .vssx and .vstx files, and the macro-enabled .vsdm, .vssm and .vstm (the VBA
   is dropped). Every stencil and template that ships with Visio 2021 opens.
 - **Evaluate** the ShapeSheet the way Visio does, with inheritance from masters, style sheets
   and document defaults.
 - **Render** pages and stencils to PNG, SVG and PDF, close to Visio's own export. Text in SVG
-  and PDF stays real text you can search and select.
+  and PDF stays real text you can search and select, and shape hyperlinks work.
 - **Write** drawings Visio opens without a repair prompt, including drawings built from scratch.
 - **Draw** shapes, stencil masters, shape data, hyperlinks and layers, with connectors glued to
   their shapes and routed the way Visio routes them, line jumps included. Tree, row and fan
@@ -196,14 +196,14 @@ elsewhere); the 28 of 29 geometry witnesses still hold.
 
 </details>
 
-## New in 0.1.0-beta.10
+## New in 0.1.0-beta.11
 
-- serde_json is updated for three published security advisories. One of them let crafted JSON
-  overflow the stack, and the MCP server and the batch command read JSON from outside.
-- SVG files are smaller (#87): path coordinates are rounded to 0.001 of a canvas unit. Over
-  1,405 test drawings the total is 24% smaller than in beta.9, and none got larger.
-- A connector with an arrowhead at one end is written to SVG as an ordinary clipped stroke
-  instead of a traced outline, where that is shorter and paints the same (#87).
+- Shape hyperlinks work in SVG, PDF and PowerPoint exports. Links to another page of the drawing
+  work in PDF and PowerPoint.
+- Saving a stencil (.vssx) copy of a drawing no longer marks the drawing as saved. Before, the
+  next `file.new` or `file.open` could throw its shapes away without asking.
+- In a batch, `$name` can no longer reach a different shape that has the same ID.
+- Deleting a layer keeps layer formulas, and All Caps text draws "ß" and ligatures as Visio does.
 
 The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
 
