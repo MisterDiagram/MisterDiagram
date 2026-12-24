@@ -112,7 +112,10 @@ digits, underscores, periods or hyphens, are case-sensitive and resolve in order
 Any successful command returning an `id` can be named, including grouped master
 drops. The result includes `references`, a name-to-ID object, alongside `results`.
 Unknown names, duplicates and naming a command without an ID fail the whole batch
-with the item index. References are local to one batch. Text is literal except
+with the item index. A name belongs to its shape and page. Using it on another
+page fails and says which `page` to pass, and it stops working once its shape is
+deleted, even if a new shape gets the same ID. Undo and redo inside the batch
+bring names back with their shapes; past its start they do not. References are local to one batch. Text is literal except
 that a leading `$$` loses one `$`, so `$$cost` produces `$cost`; `$cedar` in a text
 parameter remains text. Nested batches are rejected; combine their command lists
 into one batch. The engine command `engine.batch` exposes the same contract.
@@ -391,7 +394,9 @@ batch as a separate operation.
 
 `file.new` and `open`/`file.open` refuse to replace a document with unsaved edits.
 The error tells callers to pass `discard: true` when replacement is intentional.
-A fresh session is clean; save marks the current revision clean. Undo and redo
+A fresh session is clean; save marks the current revision clean. Saving a drawing's
+page shapes or extra pages as `.vssx` does not, because a stencil leaves them out: the
+drawing keeps its path and state, and is marked unsaved if that file was its own. Undo and redo
 track the saved revision, and inspection, previews and external stencil loading
 do not mark the drawing dirty. The guard state lives only in the session and is
 never written into the document.

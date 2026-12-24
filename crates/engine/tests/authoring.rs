@@ -359,3 +359,136 @@ fn sheet_set_names_a_missing_shape() {
         matches!(s.execute("sheet.set", &json!({"id":999,"name":"Width","value":2})), Err(misterdiagram_engine::EngineError::Operation(message)) if message == "shape not found")
     );
 }
+/// Visio 2021 leaves the LayerMember formula of every shape alone when a layer is deleted.
+#[test]
+fn layer_delete_keeps_formulas_it_does_not_affect() {
+    let mut s = Session::new();
+    for name in ["Keep", "Delete", "Shift"] {
+        run(&mut s, "layer.add", json!({"page":1,"name":name}));
+    }
+    let member = |s: &Session, i: usize| {
+        let cell = s.document().pages[0].shapes[i].sheet.cell("LayerMember").unwrap().clone();
+        (cell.value.unwrap_or_default(), cell.formula)
+    };
+    for formula in ["IF(Width>1,\"0\",\"2\")", "\"0\"", "\"1;2\"", "IF(Width>1,\"2\",\"0\")"] {
+        let id = run(&mut s, "shape.draw.rect", json!({"x":1,"y":1,"width":2,"height":1}))["id"].clone();
+        run(&mut s, "layer.assign", json!({"id":id,"layers":[0]}));
+        run(&mut s, "sheet.set", json!({"id":id,"name":"LayerMember","formula":formula}));
+    }
+    let before = s.document().clone();
+    let error = s.execute("layer.delete", &json!({"layer":1})).unwrap_err().to_string();
+    assert!(error.contains("shape 4") && error.contains("layer.assign"), "{error}");
+    assert_eq!(s.document(), &before);
+    run(&mut s, "layer.assign", json!({"id":4,"layers":[2]}));
+    let kept = [member(&s, 0), member(&s, 1)];
+    assert_eq!(kept[0].1.as_deref(), Some("IF(Width>1,\"0\",\"2\")"));
+    run(&mut s, "layer.delete", json!({"layer":1}));
+    assert_eq!([member(&s, 0), member(&s, 1)], kept);
+    assert_eq!(member(&s, 2), ("1".into(), None));
+    assert_eq!(member(&s, 3), ("1".into(), None));
+}
+#[test]
+fn layer_delete_numbers_rows_stored_without_an_index() {
+    let mut s = Session::new();
+    for name in ["A", "B", "C"] {
+        run(&mut s, "layer.add", json!({"page":1,"name":name}));
+    }
+    let mut doc = s.document().clone();
+    for row in &mut doc.pages[0].sheet.sections.iter_mut().find(|s| s.name == "Layer").unwrap().rows {
+        row.index = None;
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/layer-rows").join(std::process::id().to_string());
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("no-index.vsdx");
+    std::fs::write(&path, misterdiagram_vsdx::write(&doc).unwrap().bytes).unwrap();
+    run(&mut s, "file.open", json!({"path":path,"discard":true}));
+    let rows = |s: &Session| {
+        let section = s.document().pages[0].sheet.sections.iter().find(|s| s.name == "Layer").unwrap().clone();
+        section.rows.iter().map(|r| (r.index, r.cells.iter().find(|c| c.name == "Name").unwrap().value.clone().unwrap())).collect::<Vec<_>>()
+    };
+    assert!(rows(&s).iter().all(|r| r.0.is_none()), "{:?}", rows(&s));
+    run(&mut s, "layer.delete", json!({"layer":0}));
+    assert_eq!(rows(&s), [(Some(0), "B".into()), (Some(1), "C".into())]);
+}
+#[test]
+fn layer_delete_reads_memberships_inherited_from_a_master() {
+    for (formula, width, outcome) in [("IF(Width>1,\"2\",\"0\")", 2., None), ("IF(Width>1,\"2\",\"0\")", 0.5, Some("0")), ("\"2\"", 2., Some("1"))] {
+        let mut s = Session::new();
+        for name in ["A", "B", "C"] {
+            run(&mut s, "layer.add", json!({"page":1,"name":name}));
+        }
+        run(&mut s, "shape.draw.rect", json!({"x":1,"y":1,"width":2,"height":1}));
+        run(&mut s, "layer.assign", json!({"id":1,"layers":[0]}));
+        run(&mut s, "sheet.set", json!({"id":1,"name":"LayerMember","formula":formula}));
+        let master = run(&mut s, "master.new_from_shape", json!({"id":1,"name":"Layered"}))["master"].clone();
+        run(&mut s, "shape.delete", json!({"id":1}));
+        let id = run(&mut s, "master.drop", json!({"master":master,"x":3,"y":3}))["id"].clone();
+        run(&mut s, "sheet.set", json!({"id":id,"name":"LayerMember","formula":formula}));
+        run(&mut s, "shape.resize", json!({"id":id,"width":width,"height":1}));
+        let before = s.document().clone();
+        let result = s.execute("layer.delete", &json!({"layer":1}));
+        let after = run(&mut s, "sheet.get", json!({"id":id,"name":"LayerMember"}));
+        if let Some(value) = outcome {
+            result.unwrap();
+            assert_eq!(after["value"], value, "{formula} {width}: {after}");
+        } else {
+            assert!(result.unwrap_err().to_string().contains("layer.assign"));
+            assert_eq!(s.document(), &before);
+        }
+    }
+}
+#[test]
+fn layer_delete_reads_formulas_before_it_changes_the_layers() {
+    let mut s = Session::new();
+    for name in ["A", "B", "C"] {
+        run(&mut s, "layer.add", json!({"page":1,"name":name}));
+    }
+    run(&mut s, "sheet.set", json!({"page":1,"scope":"page","name":"Layers.Visible[3]","value":0}));
+    run(&mut s, "shape.draw.rect", json!({"x":1,"y":1,"width":2,"height":1}));
+    run(&mut s, "layer.assign", json!({"id":1,"layers":[0]}));
+    // On layer B while B is visible. C, which moves into B's place, is not.
+    run(&mut s, "sheet.set", json!({"id":1,"name":"LayerMember","formula":"IF(ThePage!Layers.Visible[2]=1,\"1\",\"0\")"}));
+    assert_eq!(run(&mut s, "sheet.get", json!({"id":1,"name":"LayerMember"}))["value"], "1");
+    let before = s.document().clone();
+    let error = s.execute("layer.delete", &json!({"layer":1})).unwrap_err().to_string();
+    assert!(error.contains("layer.assign"), "{error}");
+    assert_eq!(s.document(), &before);
+}
+#[test]
+fn layer_delete_evaluates_memberships_as_sheet_get_does() {
+    // TEXTWIDTH needs the text host. An unknown function counts with its stored value.
+    for (formula, stored, deletes) in [
+        ("IF(TEXTWIDTH(TheText)>0,\"0\",\"1\")", None, true),
+        ("IF(TEXTWIDTH(TheText)>0,\"1\",\"0\")", None, false),
+        // The stored value is out of date, so only a real evaluation sees layer 1.
+        ("IF(TEXTWIDTH(TheText)>0,\"1\",\"0\")", Some("0"), false),
+        ("NOTAFUNCTION(1)", Some("0"), true),
+        ("NOTAFUNCTION(1)", Some("1"), false),
+    ] {
+        let mut s = Session::new();
+        for name in ["A", "B"] {
+            run(&mut s, "layer.add", json!({"page":1,"name":name}));
+        }
+        run(&mut s, "shape.draw.rect", json!({"x":1,"y":1,"width":2,"height":1,"text":"hello"}));
+        run(&mut s, "layer.assign", json!({"id":1,"layers":[0]}));
+        if let Some(value) = stored {
+            let mut doc = s.document().clone();
+            let cell = doc.pages[0].shapes[0].sheet.cells.iter_mut().find(|c| c.name == "LayerMember").unwrap();
+            (cell.value, cell.formula) = (Some(value.into()), Some(formula.into()));
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/layer-stored").join(std::process::id().to_string());
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join(format!("{value}.vsdx"));
+            std::fs::write(&path, misterdiagram_vsdx::write(&doc).unwrap().bytes).unwrap();
+            run(&mut s, "file.open", json!({"path":path,"discard":true}));
+            assert_eq!(s.document().pages[0].shapes[0].sheet.cell("LayerMember").unwrap().value.as_deref(), Some(value));
+        } else {
+            run(&mut s, "sheet.set", json!({"id":1,"name":"LayerMember","formula":formula}));
+        }
+        let result = s.execute("layer.delete", &json!({"layer":1}));
+        assert_eq!(result.is_ok(), deletes, "{formula} {stored:?}: {result:?}");
+        if let Err(error) = result {
+            assert!(error.to_string().contains("shape 1 has a LayerMember formula"), "{error}");
+        }
+        assert_eq!(s.document().pages[0].shapes[0].sheet.cell("LayerMember").unwrap().formula.as_deref(), Some(formula));
+    }
+}

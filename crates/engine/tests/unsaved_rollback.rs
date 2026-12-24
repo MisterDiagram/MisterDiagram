@@ -101,3 +101,54 @@ fn final_batch_response_budget_after_save_keeps_rollback_dirty() {
     run(&mut disk, "file.open", json!({"path":path}));
     assert_ne!(disk.document(), s.document());
 }
+#[test]
+fn stencil_copy_of_a_drawing_keeps_its_path_and_unsaved_changes() {
+    let mut s = Session::new();
+    let (drawing, stencil) = (out("kept.vsdx"), out("copy.vssx"));
+    run(&mut s, "file.save", json!({"path":drawing}));
+    run(&mut s, "shape.draw.rect", json!({"x":1,"y":1,"width":2,"height":1}));
+    let saved = run(&mut s, "file.save", json!({"path":stencil}));
+    assert!(saved["warnings"][0].as_str().unwrap().contains("masters only"), "{saved}");
+    assert_eq!(saved["warning_count"], saved["warnings"].as_array().unwrap().len());
+    assert!(misterdiagram_vsdx::read(&stencil).unwrap().pages[0].shapes.is_empty());
+    assert!(s.has_unsaved_changes(), "the shape is in no file");
+    for (command, params) in [("file.new", json!({})), ("file.open", json!({"path":drawing}))] {
+        assert!(s.execute(command, &params).unwrap_err().to_string().contains("discard"));
+    }
+    assert_eq!(s.document().pages[0].shapes.len(), 1);
+    // A drawing that was saved stays saved after a stencil copy.
+    run(&mut s, "file.save", json!({"path":drawing}));
+    run(&mut s, "file.save", json!({"path":stencil}));
+    assert!(!s.has_unsaved_changes());
+}
+#[test]
+fn stencil_save_over_the_open_drawing_marks_it_unsaved() {
+    let mut s = Session::new();
+    let path = out("drawing-named.vssx");
+    run(&mut s, "shape.draw.rect", json!({"x":1,"y":1,"width":2,"height":1}));
+    std::fs::write(&path, misterdiagram_vsdx::write(s.document()).unwrap().bytes).unwrap();
+    run(&mut s, "file.open", json!({"path":path,"discard":true}));
+    assert_eq!(s.document().pages[0].shapes.len(), 1);
+    assert!(!s.has_unsaved_changes());
+    run(&mut s, "file.save", json!({"path":path}));
+    assert!(s.has_unsaved_changes());
+}
+#[test]
+fn stencil_without_page_content_saves_as_before() {
+    let mut s = Session::new();
+    let path = out("masters.vssx");
+    run(&mut s, "shape.draw.rect", json!({"x":1,"y":1,"width":2,"height":1}));
+    run(&mut s, "master.new_from_shape", json!({"id":1,"name":"Box"}));
+    run(&mut s, "shape.delete", json!({"id":1}));
+    let saved = run(&mut s, "file.save", json!({"path":path}));
+    assert!(!saved["warnings"].to_string().contains("masters only"), "{saved}");
+    assert!(!s.has_unsaved_changes());
+    run(&mut s, "file.open", json!({"path":path}));
+    run(&mut s, "page.rename", json!({"page":1,"name":"Renamed"}));
+    run(&mut s, "file.save", json!({"path":path}));
+    assert!(!s.has_unsaved_changes());
+    // A second page is drawing content even when it is empty.
+    run(&mut s, "page.add", json!({"name":"Two"}));
+    run(&mut s, "file.save", json!({"path":path}));
+    assert!(s.has_unsaved_changes());
+}

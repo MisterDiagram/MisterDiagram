@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- **Saving a stencil copy no longer counts as saving the drawing:** a `.vssx` file holds masters
+  only, but saving one marked the open drawing as saved, so `file.new` or `file.open` could then
+  replace it and lose its page shapes without asking. The drawing now keeps its path and its
+  unsaved changes, and the reply warns that the pages are not in the file.
+- **Batch names stay with their shape:** in a batch, `$name` could edit a different shape with the
+  same ID after `page.add`, or after its own shape was deleted. That is now an error that says what
+  to do. A batch that relied on a name from another page has to pass that `page`.
+- **Deleting a layer keeps layer formulas:** `layer.delete` replaced every `LayerMember` formula on
+  the page with its value. Formulas the deletion does not affect now stay, as in Visio. If a formula
+  puts a shape on the deleted layer or a later one, the command stops and names the shape. Layers
+  stored without row numbers are also renumbered correctly.
+- **All Caps text keeps letters with no single capital:** "straße" was drawn "STRASE" and is now
+  "STRAßE", as Visio draws it. Ligatures such as "ﬁ", some Greek letters and Georgian text follow
+  Visio too.
+
+These came from reading Brian Murdock's fork (bmurdock/bjm-MisterDiagram), which found the first
+three and pointed at the fourth.
+
 ## 0.1.0-beta.10
 
 Smaller SVG files, and a security update for the JSON parser.

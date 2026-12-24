@@ -141,7 +141,13 @@ pub(crate) fn open(s: &mut Session, p: &Value) -> Result<Value> {
     s.redo.clear();
     Ok(json!({"pages":pages,"macros_removed":s.document.macros_removed}))
 }
-/// Save as a drawing, stencil or template according to the output extension.
+/// Whether a stencil save would leave drawing content behind. A stencil keeps the masters and
+/// one empty page entry, so any page shape or further page exists only in the open document.
+fn has_drawing_pages(doc: &misterdiagram_model::Document) -> bool {
+    doc.pages.len() > 1 || doc.pages.iter().any(|p| !p.shapes.is_empty())
+}
+/// Save as a drawing, stencil or template according to the output extension. A stencil made
+/// from a drawing is a copy: the session keeps the drawing's path and unsaved changes.
 /// https://learn.microsoft.com/en-us/office/vba/api/visio.document.saveas
 pub(crate) fn save(s: &mut Session, p: &Value) -> Result<Value> {
     let path = path(p, "path")?;
@@ -164,11 +170,22 @@ pub(crate) fn save(s: &mut Session, p: &Value) -> Result<Value> {
     written.warnings.extend(saved_warnings);
     crate::recovery::unique(&mut written.warnings);
     written.warning_count = written.warning_count.saturating_sub(prior_count).saturating_add(written.warnings.len());
+    let drops_pages = kind == SaveKind::Stencil && has_drawing_pages(&s.document);
+    if drops_pages {
+        written.warnings.insert(0, "a stencil holds masters only: this file does not contain the drawing's pages; save as .vsdx to keep them".into());
+        written.warning_count = written.warning_count.saturating_add(1);
+    }
     let saved_generation = s.save_generation.checked_add(1).ok_or_else(|| operation("save generation limit"))?;
     atomic_write(&absolute, &written.bytes)?;
     s.save_generation = saved_generation;
-    s.saved_revision = Some(s.revision);
-    s.path = Some(absolute.canonicalize().unwrap_or(absolute));
+    let saved = absolute.canonicalize().unwrap_or(absolute);
+    if !drops_pages {
+        s.saved_revision = Some(s.revision);
+        s.path = Some(saved);
+    } else if s.path.as_ref() == Some(&saved) {
+        // The file that held the drawing now holds only its masters.
+        s.saved_revision = None;
+    }
     Ok(json!({"bytes":written.bytes.len(),"warnings":written.warnings,"warning_count":written.warning_count}))
 }
 /// Export a page through the established renderer. PDF without a page includes
