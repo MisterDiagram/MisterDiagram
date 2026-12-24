@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.0-beta.10
+
+Smaller SVG files, and a security update for the JSON parser.
+
+- **Security update:** serde_json goes from 1.0.154 to 1.0.157, which fixes three published
+  advisories (RUSTSEC-2026-0649, -0650 and -0659). The one that matters most here is -0650:
+  crafted JSON could overflow the stack. The MCP server and the batch command both read JSON
+  from outside, so update if either one takes input you don't control.
+- **Shorter SVG paths (#87):** path coordinates were written with about 13 decimals. They are
+  now rounded to 0.001 of a canvas unit (a thousandth of a point on a page). At most 0.025% of
+  a drawing's pixels change, all on antialiased edges.
+- **Smaller connectors with one arrowhead (#87):** a line with different caps at its two ends
+  was written as a traced outline, which is large on a curve (160 KB for one connector in a
+  tester's drawing). It is now written as an ordinary clipped stroke where that is shorter and
+  paints the same.
+
+Together, over 1,405 test drawings, SVG files are 24% smaller in total than beta.9's, 27% with
+`--fit` and 40% with `--text-outlines`, and none got larger. The tester's drawing goes from
+271 KB to 43 KB with `--fit`. PNG output is byte-identical to beta.9 on all of them.
+
+Known gaps are unchanged from beta.9, plus one reported in #87: the hollow in arrowhead 19 is
+slightly smaller than Visio's.
+
 ## 0.1.0-beta.9
 
 Faster saves, three colour and gradient fixes found against Visio, and formatted text that

@@ -16,8 +16,8 @@ It reads and writes Visio drawings, stencils and templates, renders them to PNG,
 and exports them to PowerPoint. Each claim below has been measured against what Visio 2021 (and
 PowerPoint 2021, for the export) does with the same file.
 
-**Download:** [MisterDiagram 0.1.0-beta.9](https://github.com/MisterDiagram/MisterDiagram/releases/tag/v0.1.0-beta.9),
-the ninth beta (faster saves, colour and gradient fixes, formatted text that opens in Visio), for macOS
+**Download:** [MisterDiagram 0.1.0-beta.10](https://github.com/MisterDiagram/MisterDiagram/releases/tag/v0.1.0-beta.10),
+the tenth beta (smaller SVG files, a security update for the JSON parser), for macOS
 (universal), Windows (x64 and arm64) and Linux (x64 and arm64). The
 binaries are unsigned; [docs/install.md](docs/install.md) covers checksums, the first-run
 warnings and MCP setup. Testers wanted: see [below](#testers-wanted).
@@ -81,7 +81,7 @@ shapes, search and open stencils, drop masters, connect shapes, read and set Sha
 and run any engine command or a batch of them. [docs/mcp.md](docs/mcp.md) lists them with examples, including the office, SAN and
 fabric drawings the tests build.
 
-## What works today (2026-11-30, 0.1.0-beta.9)
+## What works today (2026-12-24, 0.1.0-beta.10)
 
 - **Open** .vsdx, .vssx and .vstx files, and the macro-enabled .vsdm, .vssm and .vstm (the VBA
   is dropped). Every stencil and template that ships with Visio 2021 opens.
@@ -196,20 +196,16 @@ elsewhere); the 28 of 29 geometry witnesses still hold.
 
 </details>
 
-## New in 0.1.0-beta.9
+## New in 0.1.0-beta.10
 
-- `save` is fast again (#87): on a 3,500 shape drawing it took 6.4 s in beta.8 and takes 2.0 s.
-- Fills that use the older per-shape colour sets draw with Visio's accents (#87), for all 56
-  sets.
-- Linear gradients with three or more stops, and theme gradients, run in Visio's direction
-  (#87).
-- A page cell saved with a value and `F="Inh"` keeps its value, so grid-snapped connection
-  points stay put (#87).
-- Text written with several runs or paragraphs opens correctly in Visio: later runs keep their
-  size and later paragraphs their line spacing.
+- serde_json is updated for three published security advisories. One of them let crafted JSON
+  overflow the stack, and the MCP server and the batch command read JSON from outside.
+- SVG files are smaller (#87): path coordinates are rounded to 0.001 of a canvas unit. Over
+  1,405 test drawings the total is 24% smaller than in beta.9, and none got larger.
+- A connector with an arrowhead at one end is written to SVG as an ordinary clipped stroke
+  instead of a traced outline, where that is shorter and paints the same (#87).
 
-Each fix was measured against Visio 2021 on synthetic drawings. The full list of changes
-is in [CHANGELOG.md](CHANGELOG.md).
+The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Testers wanted
 
