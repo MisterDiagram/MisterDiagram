@@ -25,6 +25,7 @@ fn drawing(width: f64, height: f64, full: bool) -> Scene {
         fit_empty: false,
         warnings: vec![],
         pdf_strokes: Default::default(),
+        links: Default::default(),
         page_size: (width, height),
         bounds,
         ops: vec![Op::Path { even_odd: false, path, paint: Paint::Solid(misterdiagram_color::Rgba::BLACK) }],

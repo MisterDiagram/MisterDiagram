@@ -4,6 +4,7 @@
 pub mod style;
 
 pub mod contact;
+pub mod links;
 pub mod metafile;
 pub mod pdf;
 pub mod raster;

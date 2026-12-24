@@ -6,6 +6,74 @@ use std::fmt::Write as _;
 mod metatext;
 mod text;
 use text::text;
+/// Attribute text, with characters XML 1.0 forbids left out.
+fn attribute(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\u{fffe}' | '\u{ffff}' => {}
+            c if c.is_control() => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}
+const LIMIT: usize = 256 * 1024 * 1024;
+/// Wrap what each linked shape paints in an anchor. Visio nests a member's anchor in its group's,
+/// but SVG 2 forbids that and Chrome leaves the inner shape out, so the group's anchor is closed
+/// around the member's. A member whose own link is left out does not take the group's. A shape with nothing painted inside gets an unpainted click area.
+/// https://www.w3.org/TR/SVG2/linking.html#Links
+struct Anchors<'a> {
+    links: &'a [crate::links::Link],
+    next: usize,
+    /// Links whose shapes contain the current operation, innermost last.
+    open: Vec<usize>,
+    written: Option<usize>,
+}
+impl Anchors<'_> {
+    fn write(&mut self, out: &mut String, link: Option<usize>) -> Result<(), String> {
+        if self.written == link {
+            return Ok(());
+        }
+        if self.written.is_some() {
+            out.push_str("</a>");
+        }
+        self.written = link;
+        let Some(link) = link.and_then(|i| self.links.get(i)) else { return Ok(()) };
+        let crate::links::Target::Address(address) = &link.hyperlink.target else { return Ok(()) };
+        write!(out, "<a xlink:href=\"{}\"", attribute(address)).map_err(|e| e.to_string())?;
+        if !link.hyperlink.description.is_empty() {
+            write!(out, " xlink:title=\"{}\"", attribute(&link.hyperlink.description)).map_err(|e| e.to_string())?;
+        }
+        out.push_str(if link.hyperlink.new_window { " target=\"_blank\">" } else { ">" });
+        if out.len() > LIMIT {
+            return Err("SVG output limit".into());
+        }
+        Ok(())
+    }
+    /// Close and open anchors before operation `at` is written.
+    fn advance(&mut self, out: &mut String, at: usize, view: Affine) -> Result<(), String> {
+        self.open.retain(|i| self.links.get(*i).is_some_and(|l| l.ops.end > at));
+        while let Some(link) = self.links.get(self.next).filter(|l| l.ops.start <= at) {
+            let index = self.next;
+            self.next += 1;
+            if link.hollow && matches!(link.hyperlink.target, crate::links::Target::Address(_)) {
+                self.write(out, Some(index))?;
+                let area = kurbo::Shape::to_path(&view.transform_rect_bbox(link.area), 1e-5);
+                write!(out, "<path fill=\"none\" pointer-events=\"all\" d=\"{}\"/>", d(&area)).map_err(|e| e.to_string())?;
+            }
+            if link.ops.end > at {
+                self.open.push(index);
+            }
+        }
+        let address = |i: &usize| self.links.get(*i).is_some_and(|l| matches!(l.hyperlink.target, crate::links::Target::Address(_)));
+        self.write(out, self.open.last().copied().filter(address))
+    }
+}
 fn matrix(m: Affine) -> String {
     let [a, b, c, d, e, f] = m.as_coeffs();
     format!("matrix({a} {b} {c} {d} {e} {f})")
@@ -252,10 +320,15 @@ pub fn render(scene: &Scene, options: Options) -> Result<String, String> {
             scene.page_size.0, scene.page_size.1
         );
     }
+    if scene.links.items.iter().any(|l| matches!(l.hyperlink.target, crate::links::Target::Address(_))) {
+        out = out.replacen("<svg ", "<svg xmlns:xlink=\"http://www.w3.org/1999/xlink\" ", 1);
+    }
+    let mut anchors = Anchors { links: &scene.links.items, next: 0, open: Vec::new(), written: None };
     let mut legacy_index = 0usize;
     let mut skip = 0usize;
     let mut record_index = 0usize;
-    for op in &scene.ops {
+    for (at, op) in scene.ops.iter().enumerate() {
+        anchors.advance(&mut out, at, view)?;
         if let Op::MetaText(record) = op {
             if !options.text_outlines && !record.outlines_only {
                 metatext::write(&mut out, record, view, record_index, options.font_names)?;
@@ -352,18 +425,21 @@ pub fn render(scene: &Scene, options: Options) -> Result<String, String> {
                 }
             }
         }
-        if out.len() > 256 * 1024 * 1024 {
+        if out.len() > LIMIT {
             return Err("SVG output limit".into());
         }
     }
+    anchors.advance(&mut out, scene.ops.len(), view)?;
+    anchors.write(&mut out, None)?;
     out.push_str("</svg>");
-    Ok(out)
+    if out.len() > LIMIT { Err("SVG output limit".into()) } else { Ok(out) }
 }
 
 /// Format-specific diagnostics do not enter the shared scene warning census.
 pub fn warnings(scene: &Scene, options: Options) -> Vec<String> {
+    let mut out = crate::links::warnings([&scene.links], "SVG", &[]);
     if options.text_outlines {
-        return Vec::new();
+        return out;
     }
     let mut counts = std::collections::BTreeMap::<(u32, u32), usize>::new();
     for op in &scene.ops {
@@ -378,10 +454,12 @@ pub fn warnings(scene: &Scene, options: Options) -> Vec<String> {
             }
         }
     }
-    counts
-        .into_iter()
-        .map(|((_, shape), count)| format!("shape {shape}: {count} metafile text records kept as outlines (symbol font or glyph indexes)"))
-        .collect()
+    out.extend(
+        counts
+            .into_iter()
+            .map(|((_, shape), count)| format!("shape {shape}: {count} metafile text records kept as outlines (symbol font or glyph indexes)")),
+    );
+    out
 }
 
 #[cfg(test)]

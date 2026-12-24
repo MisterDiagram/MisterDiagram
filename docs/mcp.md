@@ -510,6 +510,18 @@ Visio's resize operation adds page margins, normally a quarter inch on each side
 Those margins are not automatically part of this export crop. Native SVG export
 uses the physical resized page instead; that behavior differs from `fit: true`.
 
+### Links in exports
+
+SVG, PDF and PPTX keep shape hyperlinks: web, mail, phone, FTP and file addresses. As in
+Visio, a shape with several uses its default one, or else the first. PDF and PPTX also
+jump to another page of the drawing when that page is in the same export. Links that a
+format cannot keep are left out with a warning: page links in an SVG, addresses that are
+not valid, and script or data addresses. PNG has no links.
+
+A linked group's members carry its link, except those with a link of their own. In a PDF the
+group's area covers all of its members, so one whose own link was left out still opens the group's.
+In an SVG, a group that draws nothing itself or in its members has no link once a member has its own.
+
 ### PPTX export
 
 PPTX writes one slide per foreground page and composites referenced backgrounds

@@ -18,6 +18,7 @@ fn scene(body: &TextBody) -> Scene {
     Scene {
         fit_empty: false,
         pdf_strokes: Default::default(),
+        links: Default::default(),
         warnings: vec![],
         ops: vec![Op::Text { layout, export_bounds: None, transform: Affine::scale_non_uniform(1. / 72., -1. / 72.) }],
         bounds: Rect::new(0., -2., 4., 0.),

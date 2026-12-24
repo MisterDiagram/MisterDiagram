@@ -44,11 +44,18 @@ pub(super) fn sites(w: &mut W, sites: &[ConnectionSite], view: Affine, b: Rect) 
 /// guide site and its connector endpoint use the identical EMU coordinate.
 /// https://learn.microsoft.com/en-us/office/client-developer/visio/beginx-cell-1-d-endpoints-section
 /// https://learn.microsoft.com/en-us/office/client-developer/visio/endx-cell-1-d-endpoints-section
-pub(super) fn write(w: &mut W, node: &EvaluatedShape, route: &Connector, map: &Connections, view: Affine) -> Result<(), String> {
+pub(super) fn write(
+    w: &mut W,
+    node: &EvaluatedShape,
+    route: &Connector,
+    map: &Connections,
+    view: Affine,
+    click: Option<&super::shapes::Click>,
+) -> Result<(), String> {
     let id = map.ids.get(&node.scope).ok_or("PPTX connector id missing")?;
     w.open0("p:cxnSp");
     w.open0("p:nvCxnSpPr");
-    w.empty("p:cNvPr", A::new().a("id", id).a("name", format!("Connector {}", node.id)));
+    super::shapes::object(w, A::new().a("id", id).a("name", format!("Connector {}", node.id)), click);
     w.open0("p:cNvCxnSpPr");
     for (tag, attachment) in [("a:stCxn", &route.begin), ("a:endCxn", &route.end)] {
         if let Some(a) = attachment {

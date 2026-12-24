@@ -226,6 +226,7 @@ mod tests {
             ops: vec![Op::Pop],
             warnings: vec![],
             pdf_strokes: Default::default(),
+            links: Default::default(),
             bounds: Rect::ZERO,
             page_size: (1., 1.),
             fit_empty: false,
@@ -258,6 +259,7 @@ mod tests {
         let scene = Scene {
             fit_empty: false,
             pdf_strokes: Default::default(),
+            links: Default::default(),
             warnings: vec![],
             ops: vec![Op::Image { pixels: Arc::new(source), transform: Affine::scale(0.1) }],
             bounds: Rect::new(0., 0., 0.2, 0.1),
@@ -273,6 +275,7 @@ mod tests {
         let scene = Scene {
             fit_empty: false,
             pdf_strokes: Default::default(),
+            links: Default::default(),
             warnings: vec![],
             ops: vec![],
             bounds: Rect::new(0., 0., 1.5, 4.5),
@@ -315,6 +318,7 @@ mod tests {
         let scene = Scene {
             fit_empty: false,
             pdf_strokes: Default::default(),
+            links: Default::default(),
             warnings: vec![],
             ops: vec![],
             bounds: Rect::new(0., 0., 1e6, 1e6),
@@ -326,6 +330,7 @@ mod tests {
             let scene = Scene {
                 fit_empty: false,
                 pdf_strokes: Default::default(),
+                links: Default::default(),
                 warnings: vec![],
                 ops: vec![Op::Stroke { path: Rect::new(0., 0., 1., 1.).to_path(0.01), stroke, color: misterdiagram_color::Rgba::BLACK }],
                 bounds: Rect::new(0., 0., 1., 1.),

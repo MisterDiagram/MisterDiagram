@@ -13,7 +13,15 @@ pub(super) fn warn(warnings: &mut Vec<String>, message: &str) {
         warnings.push(message.into());
     }
 }
-pub(super) fn path_shape(w: &mut W, id: &mut u32, path: &BezPath, color: Rgba, line: Option<f64>, limit: usize) -> Result<(), String> {
+pub(super) fn path_shape(
+    w: &mut W,
+    id: &mut u32,
+    path: &BezPath,
+    color: Rgba,
+    line: Option<f64>,
+    limit: usize,
+    click: Option<&super::shapes::Click>,
+) -> Result<(), String> {
     if path.elements().is_empty() {
         return Ok(());
     }
@@ -34,7 +42,7 @@ pub(super) fn path_shape(w: &mut W, id: &mut u32, path: &BezPath, color: Rgba, l
     let (width, height) = (emu(bounds.width())?.max(1), emu(bounds.height())?.max(1));
     w.open0("p:sp");
     w.open0("p:nvSpPr");
-    w.empty("p:cNvPr", A::new().a("id", *id).a("name", format!("Evaluated path {id}")));
+    super::shapes::object(w, A::new().a("id", *id).a("name", format!("Evaluated path {id}")), click);
     *id = id.checked_add(1).ok_or("PPTX shape id limit")?;
     w.empty0("p:cNvSpPr");
     w.empty0("p:nvPr");

@@ -137,6 +137,7 @@ fn svg_thin_closed_stroke_matches_the_raster_pen() {
     let scene = Scene {
         fit_empty: false,
         pdf_strokes: Default::default(),
+        links: Default::default(),
         warnings: vec![],
         ops: vec![Op::Stroke {
             path: kurbo::Rect::new(0.01, 0.16, 0.78, 0.17).to_path(1e-5),
@@ -291,6 +292,7 @@ fn svg_mixed_caps_use_a_native_stroke_when_shorter_and_match_the_raster_pen() {
         Scene {
             fit_empty: false,
             pdf_strokes: Default::default(),
+            links: Default::default(),
             warnings: vec![],
             ops: vec![Op::Stroke { path: line.clone(), stroke, color }],
             bounds: kurbo::Rect::new(0., 0., 2.9, 2.3),
@@ -419,6 +421,7 @@ fn svg_path_data_rounds_coordinates_to_a_thousandth() {
     let scene_of = |line: &kurbo::BezPath| Scene {
         fit_empty: false,
         pdf_strokes: Default::default(),
+        links: Default::default(),
         warnings: vec![],
         ops: vec![
             Op::Clip { path: kurbo::Shape::to_path(&kurbo::Rect::new(-1e-6, 0.2, 3.6, 2.0), 1e-5), even_odd: false },

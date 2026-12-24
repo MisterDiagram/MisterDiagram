@@ -182,7 +182,11 @@ fn render(args: &[std::ffi::OsString]) -> Result<(), String> {
         }
         "pdf" => {
             let bytes = pdf::render(&scenes, options)?;
-            misterdiagram_engine::atomic_write(path, &bytes).map_err(|e| e.to_string())
+            misterdiagram_engine::atomic_write(path, &bytes).map_err(|e| e.to_string())?;
+            for warning in pdf::warnings(&scenes) {
+                let _ = writeln!(std::io::stderr().lock(), "warning: {warning}");
+            }
+            Ok(())
         }
         _ => Err("render output extension must be png, svg, pdf or pptx".into()),
     }

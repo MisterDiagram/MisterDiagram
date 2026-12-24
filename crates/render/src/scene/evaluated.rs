@@ -27,6 +27,7 @@ pub struct EvaluatedTextBlock {
 /// https://learn.microsoft.com/en-us/office/client-developer/visio/shape-element-shapes_type-complextypevisio-xml
 #[derive(Clone, Debug)]
 pub struct EvaluatedShape {
+    pub link: Option<Box<crate::links::Hyperlink>>,
     pub scope: Scope,
     pub id: u32,
     pub master: Option<u32>,
@@ -69,6 +70,10 @@ pub struct EvaluatedPage {
     pub connects: Vec<EvaluatedConnect>,
 }
 impl EvaluatedShape {
+    /// Links are charged where there are any, so a drawing without them has the room it always had.
+    const SIZE: usize =
+        std::mem::size_of::<Self>() - std::mem::size_of::<Option<Box<crate::links::Hyperlink>>>() - std::mem::size_of::<crate::links::Links>();
+
     pub(super) fn resolve_connections(&mut self, e: &mut Evaluator<'_>, budget: &mut SceneBudget, depth: usize) -> Result<(), String> {
         if depth > 128 {
             return Err("connection shape depth limit".into());
@@ -84,8 +89,9 @@ impl EvaluatedShape {
     }
 
     pub(super) fn hidden(scope: Scope, shape: &Shape, scale: Affine, budget: &mut SceneBudget) -> Result<Self, String> {
-        budget.charge(std::mem::size_of::<Self>() * 2)?;
+        budget.charge(Self::SIZE * 2)?;
         Ok(Self {
+            link: None,
             scope,
             id: shape.id,
             master: shape.master,
@@ -113,13 +119,21 @@ impl EvaluatedShape {
                 warnings: Vec::new(),
                 ops: Vec::new(),
                 pdf_strokes: BTreeMap::new(),
+                links: Default::default(),
                 bounds: Rect::ZERO,
                 page_size: (1., 1.),
             },
             children: Vec::new(),
         })
     }
-    pub(super) fn append_to(self, scene: &mut Scene) -> Result<(), String> {
+    pub(super) fn append_to(mut self, scene: &mut Scene) -> Result<(), String> {
+        let outer = scene.links.open;
+        let link = self.link.take().and_then(|link| crate::links::Link::place(&self, *link, outer, scene.ops.len()));
+        let placed = link.map(|link| {
+            scene.links.items.push(link);
+            scene.links.open = Some(scene.links.items.len() - 1);
+            scene.links.items.len() - 1
+        });
         let mut children = self.children;
         if self.children_first {
             for child in children.drain(..) {
@@ -138,10 +152,18 @@ impl EvaluatedShape {
         for child in children {
             child.append_to(scene)?;
         }
+        let end = scene.ops.len();
+        // Its own click area would also cover members that have links of their own.
+        let alone = placed.is_some_and(|i| i + 1 == scene.links.items.len());
+        if let Some(link) = placed.and_then(|i| scene.links.items.get_mut(i)) {
+            link.ops.end = end;
+            link.hollow |= self.group && link.ops.is_empty() && alone;
+        }
+        scene.links.open = outer;
         Ok(())
     }
     pub(super) fn charge_metadata(&self, budget: &mut SceneBudget) -> Result<(), String> {
-        budget.charge(std::mem::size_of::<Self>() * 2)?;
+        budget.charge(Self::SIZE * 2)?;
         if let Some(stroke) = &self.stroke {
             budget.charge(stroke.dash_pattern.capacity().saturating_mul(8))?;
         }
@@ -158,6 +180,9 @@ impl EvaluatedShape {
         budget.charge(self.drawing.warnings.capacity().saturating_mul(std::mem::size_of::<String>()))?;
         for warning in &self.drawing.warnings {
             budget.charge(warning.capacity())?;
+        }
+        if let Some(link) = &self.link {
+            link.charge(budget)?;
         }
         budget.charge_ops(&self.drawing.ops)?;
         for pen in self.drawing.pdf_strokes.values() {

@@ -92,6 +92,8 @@ pub struct Scene {
     pub warnings: Vec<String>,
     pub ops: Vec<Op>,
     pub pdf_strokes: BTreeMap<usize, PdfStroke>,
+    /// Shape hyperlinks for the vector exports; pixels have none.
+    pub links: crate::links::Links,
     pub bounds: Rect,
     pub page_size: (f64, f64),
 }
@@ -126,6 +128,7 @@ pub struct Options {
     pub print: bool,
     pub crop: bool,
     /// SVG/PDF use the physical page; raster exports retain their drawing crop.
+    /// Hyperlinks are evaluated only with this set, since pixels have no use for them.
     pub page_canvas: bool,
     /// Page.Export uses visible geometry and a fixed canvas for empty documents.
     /// https://learn.microsoft.com/en-us/office/vba/api/visio.page.export
@@ -690,9 +693,11 @@ fn page_evaluated_prepared(
         warnings: vec![],
         ops: vec![],
         pdf_strokes: BTreeMap::new(),
+        links: Default::default(),
         bounds: Rect::ZERO,
         page_size: (evaluator.render_number(scope, "PageWidth")? * ratio, evaluator.render_number(scope, "PageHeight")? * ratio),
     };
+    scene.links.page = Some(p.id);
     let mut pages = vec![];
     let mut current = p;
     loop {
@@ -765,7 +770,7 @@ fn page_evaluated_prepared(
     if !options.fit && options.visio_export && p.shapes.is_empty() && !p.attributes.contains_key("BackPage") {
         scene.bounds = Rect::new(0., 0., 5., 3.);
     }
-    budget.charge(std::mem::size_of::<Scene>())?;
+    budget.charge(std::mem::size_of::<Scene>() - std::mem::size_of::<crate::links::Links>())?;
     budget.charge(scene.warnings.capacity().saturating_mul(std::mem::size_of::<String>()))?;
     for warning in &scene.warnings {
         budget.charge(warning.capacity())?;
@@ -796,7 +801,15 @@ pub fn master_prepared(evaluator: &mut Evaluator<'_>, index: usize, options: Opt
     evaluator.reset_evaluation();
     let document = evaluator.document;
     let m = document.masters.get(index).ok_or("master index out of range")?;
-    let mut scene = Scene { fit_empty: false, warnings: vec![], ops: vec![], pdf_strokes: BTreeMap::new(), bounds: Rect::ZERO, page_size: (1., 1.) };
+    let mut scene = Scene {
+        fit_empty: false,
+        warnings: vec![],
+        ops: vec![],
+        pdf_strokes: BTreeMap::new(),
+        links: Default::default(),
+        bounds: Rect::ZERO,
+        page_size: (1., 1.),
+    };
     let scope = Scope::Master(m.id);
     let ratio = evaluator.render_number(scope, "PageScale")? / evaluator.render_number(scope, "DrawingScale")?.max(1e-12);
     for node in shapes(evaluator, &m.shapes, scope, &m.part, Affine::scale(ratio), options, 0, &mut SceneBudget::default(), false)? {
@@ -1054,7 +1067,8 @@ fn shapes(
         let mut children =
             if mode == 0. || mode == 2. { shapes(e, &shape.shapes, parent, part, scale, options, depth + 1, budget, retain)? } else { Vec::new() };
         let mut node = if mode == 0. {
-            EvaluatedShape::hidden(scope, shape, scale, budget)?
+            let link = if options.page_canvas { crate::links::of_shape(e, scope, budget)? } else { None };
+            EvaluatedShape { link, ..EvaluatedShape::hidden(scope, shape, scale, budget)? }
         } else {
             evaluate_shape(e, shape, scope, parent, part, scale, options, mode, budget, retain)?
         };
@@ -1078,8 +1092,15 @@ fn evaluate_shape(
     budget: &mut SceneBudget,
     retain: bool,
 ) -> Result<EvaluatedShape, String> {
-    let mut scene =
-        Scene { fit_empty: false, warnings: Vec::new(), ops: Vec::new(), pdf_strokes: BTreeMap::new(), bounds: Rect::ZERO, page_size: (1., 1.) };
+    let mut scene = Scene {
+        fit_empty: false,
+        warnings: Vec::new(),
+        ops: Vec::new(),
+        pdf_strokes: BTreeMap::new(),
+        links: Default::default(),
+        bounds: Rect::ZERO,
+        page_size: (1., 1.),
+    };
     let mut text_body = None;
     let mut text_block = None;
     let mut paint = None;
@@ -1457,7 +1478,9 @@ fn evaluate_shape(
     }
     let connections = Vec::new();
     let one_d = shape.shape_type.as_deref() != Some("Foreign") && e.cell(scope, "BeginX").is_some();
+    let link = if options.page_canvas { crate::links::of_shape(e, scope, budget)? } else { None };
     let node = EvaluatedShape {
+        link,
         scope,
         id: shape.id,
         master: shape.master,
@@ -1870,8 +1893,15 @@ pub fn validate_foreign_parts(document: &Document, selection: misterdiagram_vsdx
         .ok_or("foreign owner part missing")?;
         let width = number(&mut e, scope, "Width", 1.);
         let height = number(&mut e, scope, "Height", 1.);
-        let mut scene =
-            Scene { fit_empty: false, warnings: vec![], ops: vec![], pdf_strokes: BTreeMap::new(), bounds: Rect::ZERO, page_size: (1., 1.) };
+        let mut scene = Scene {
+            fit_empty: false,
+            warnings: vec![],
+            ops: vec![],
+            pdf_strokes: BTreeMap::new(),
+            links: Default::default(),
+            bounds: Rect::ZERO,
+            page_size: (1., 1.),
+        };
         foreign_image(&mut e, scope, owner, foreign, Affine::IDENTITY, width, height, &mut scene, ForeignMode::Inspect)?;
         // Discard each decoded picture immediately. Retained diagnostics share the
         // renderer's bounded budget; decoder resource refusals remain errors.

@@ -96,6 +96,7 @@ fn render_with<'a>(
         let label = Scene {
             fit_empty: false,
             pdf_strokes: Default::default(),
+            links: Default::default(),
             ops: vec![Op::Text {
                 layout,
                 export_bounds: None,
@@ -111,6 +112,7 @@ fn render_with<'a>(
             let error = Scene {
                 fit_empty: false,
                 pdf_strokes: Default::default(),
+                links: Default::default(),
                 ops: vec![Op::Path { even_odd: false, path: Rect::new(0., 0., 1., 0.05).to_path(0.001), paint: Paint::Solid(Rgba::rgb(200, 0, 0)) }],
                 bounds: Rect::new(0., 0., 1., 0.05),
                 page_size: (1., 1.),

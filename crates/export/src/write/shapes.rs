@@ -6,6 +6,7 @@ use super::{content, dml, emu, text};
 use crate::model::Page;
 use kurbo::{Affine, Rect, Shape as _};
 use misterdiagram_opc::xml::{A, W};
+use misterdiagram_render::links::{Hyperlink, Target};
 use misterdiagram_render::scene::{EvaluatedShape, Op};
 
 pub(super) struct Pictures<'a> {
@@ -13,6 +14,43 @@ pub(super) struct Pictures<'a> {
     pub package: &'a mut misterdiagram_opc::PackageOut,
     pub rels: &'a mut misterdiagram_opc::RelsOut,
     pub remaining: &'a mut usize,
+    /// Page IDs of the slides, for links between pages.
+    pub pages: &'a [u32],
+}
+/// The click action of a shape: relationship ID, action and tooltip.
+#[derive(Clone)]
+pub(super) struct Click {
+    rid: String,
+    action: &'static str,
+    tooltip: String,
+}
+impl Click {
+    fn new(link: &Hyperlink, pictures: &mut Pictures<'_>) -> Option<Self> {
+        let (rid, action) = match &link.target {
+            Target::Address(address) => (pictures.rels.add("hyperlink", address, true), ""),
+            Target::Page(id) => {
+                let slide = pictures.pages.iter().position(|p| p == id)? + 1;
+                (pictures.rels.add("slide", &format!("slide{slide}.xml"), false), "ppaction://hlinksldjump")
+            }
+            Target::Refused(_) => return None,
+        };
+        Some(Self { rid, action, tooltip: link.description.chars().filter(|c| !c.is_control()).take(255).collect() })
+    }
+}
+/// Name a drawing object and give it its click action.
+/// ECMA-376 Part 1, 19.3.1.12 (cNvPr) and 21.1.2.3.5 (hlinkClick).
+pub(super) fn object(w: &mut W, attributes: A, click: Option<&Click>) {
+    let Some(click) = click else { return w.empty("p:cNvPr", attributes) };
+    w.open("p:cNvPr", attributes);
+    let mut link = A::new().a("r:id", &click.rid);
+    if !click.action.is_empty() {
+        link = link.a("action", click.action);
+    }
+    if !click.tooltip.is_empty() {
+        link = link.a("tooltip", &click.tooltip);
+    }
+    w.empty("a:hlinkClick", link);
+    w.close("p:cNvPr");
 }
 pub(super) fn write(
     w: &mut W,
@@ -24,7 +62,7 @@ pub(super) fn write(
 ) -> Result<(), String> {
     let mut id = page.labels.next_id;
     for node in &page.shapes {
-        shape(w, node, &page.connections, &page.labels, view, &mut id, warnings, limit, pictures, 0)?;
+        shape(w, node, &page.connections, &page.labels, view, &mut id, warnings, limit, pictures, None, 0)?;
     }
     Ok(())
 }
@@ -84,11 +122,16 @@ fn shape(
     warnings: &mut Vec<String>,
     limit: usize,
     pictures: &mut Pictures<'_>,
+    inherited: Option<&Click>,
     depth: usize,
 ) -> Result<(), String> {
     if depth > 128 {
         return Err("PPTX group depth limit".into());
     }
+    // A click lands on a member, not on its group, so members carry the group's link.
+    // One whose own link is left out gets none.
+    let own = node.link.as_ref().map(|link| Click::new(link, pictures));
+    let click = own.as_ref().map_or(inherited, |own| own.as_ref());
     let elements = node.sections.iter().fold(0usize, |n, s| n.saturating_add(s.path.elements().len()));
     let sites = connections.sites.get(&node.scope).map_or(&[][..], Vec::as_slice);
     let estimate = elements
@@ -114,7 +157,7 @@ fn shape(
     }
     if node.children_first {
         for child in &node.children {
-            shape(w, child, connections, labels, view, id, warnings, limit, pictures, depth + 1)?;
+            shape(w, child, connections, labels, view, id, warnings, limit, pictures, click, depth + 1)?;
         }
     }
     if !node.hidden_own || connections.attached.contains(&node.scope) {
@@ -129,7 +172,7 @@ fn shape(
         let placement = text.map(|(_, block)| text::placement(block, view)).transpose()?;
         let inline = label.inline;
         if let Some(route) = connections.routes.get(&node.scope) {
-            super::connectors::write(w, node, route, connections, view)?;
+            super::connectors::write(w, node, route, connections, view, click)?;
             if carrier {
                 let carrier_id = connections.targets.get(&node.scope).ok_or("PPTX carrier id")?;
                 w.open0("p:sp");
@@ -153,9 +196,10 @@ fn shape(
             let bounds = if node.hidden_own { view.transform_rect_bbox(*connections.boxes.get(&node.scope).ok_or("PPTX site box")?) } else { bounds };
             w.open0("p:sp");
             w.open0("p:nvSpPr");
-            w.empty(
-                "p:cNvPr",
+            object(
+                w,
                 A::new().a("id", connections.ids.get(&node.scope).ok_or("PPTX shape id missing")?).a("name", format!("Shape {}", node.id)),
+                click,
             );
             w.empty0("p:cNvSpPr");
             w.empty0("p:nvPr");
@@ -184,12 +228,12 @@ fn shape(
                 Op::Pop => clip = None,
                 Op::Text { .. } => {
                     if !text_written && let (Some((body, _)), Some((bounds, angle, scale))) = (text, placement) {
-                        text_shape(w, label.text_id.ok_or("PPTX text id missing")?, node.id, body, bounds, angle, scale, limit)?;
+                        text_shape(w, label.text_id.ok_or("PPTX text id missing")?, node.id, body, bounds, angle, scale, limit, click)?;
                         text_written = true;
                     }
                 }
                 Op::TextBackground { rect, transform, color } => {
-                    content::path_shape(w, id, &(view * *transform * rect.to_path(1e-5)), *color, None, limit)?
+                    content::path_shape(w, id, &(view * *transform * rect.to_path(1e-5)), *color, None, limit, click)?
                 }
                 Op::Image { pixels, transform } | Op::RasterImage { pixels, transform } => {
                     let rid = pictures.media.add(pixels, pictures.package, pictures.rels, pictures.remaining)?;
@@ -197,19 +241,19 @@ fn shape(
                         return Err("PPTX picture geometry limit".into());
                     }
                     let local_clip = clip.map(|path| transform.inverse() * path);
-                    picture(w, id, pixels.width(), pixels.height(), view * *transform, &rid, local_clip.as_ref())?;
+                    picture(w, id, pixels.width(), pixels.height(), view * *transform, &rid, local_clip.as_ref(), click)?;
                 }
                 _ => {}
             }
         }
         // Retained fallback text has no Op::Text when the raster layout failed.
         if !text_written && let (Some((body, _)), Some((bounds, angle, scale))) = (text, placement) {
-            text_shape(w, label.text_id.ok_or("PPTX text id missing")?, node.id, body, bounds, angle, scale, limit)?;
+            text_shape(w, label.text_id.ok_or("PPTX text id missing")?, node.id, body, bounds, angle, scale, limit, click)?;
         }
     }
     if !node.children_first {
         for child in &node.children {
-            shape(w, child, connections, labels, view, id, warnings, limit, pictures, depth + 1)?;
+            shape(w, child, connections, labels, view, id, warnings, limit, pictures, click, depth + 1)?;
         }
     }
     if label.group_id.is_some() {
@@ -222,7 +266,16 @@ fn shape(
 /// into transparent pixels. The outer frame remains
 /// picture geometry, preserving the renderer's clip/composite boundary.
 /// ECMA-376 Part 1, 19.3.1.44 (spPr) uses CT_ShapeProperties, including custGeom.
-fn picture(w: &mut W, id: &mut u32, width: u32, height: u32, transform: Affine, rid: &str, clip: Option<&kurbo::BezPath>) -> Result<(), String> {
+fn picture(
+    w: &mut W,
+    id: &mut u32,
+    width: u32,
+    height: u32,
+    transform: Affine,
+    rid: &str,
+    clip: Option<&kurbo::BezPath>,
+    click: Option<&Click>,
+) -> Result<(), String> {
     let [a, b, c, d, _, _] = transform.as_coeffs();
     let sx = a.hypot(b);
     let sy = c.hypot(d);
@@ -231,7 +284,7 @@ fn picture(w: &mut W, id: &mut u32, width: u32, height: u32, transform: Affine, 
     }
     w.open0("p:pic");
     w.open0("p:nvPicPr");
-    w.empty("p:cNvPr", A::new().a("id", next(id)?).a("name", "Foreign picture"));
+    object(w, A::new().a("id", next(id)?).a("name", "Foreign picture"), click);
     w.empty0("p:cNvPicPr");
     w.empty0("p:nvPr");
     w.close("p:nvPicPr");
@@ -281,13 +334,14 @@ fn text_shape(
     angle: f64,
     scale: f64,
     limit: usize,
+    click: Option<&Click>,
 ) -> Result<(), String> {
     if w.s.len().saturating_add(8192) > limit {
         return Err("PPTX text shape limit".into());
     }
     w.open0("p:sp");
     w.open0("p:nvSpPr");
-    w.empty("p:cNvPr", A::new().a("id", id).a("name", format!("Text {source}")));
+    object(w, A::new().a("id", id).a("name", format!("Text {source}")), click);
     w.empty("p:cNvSpPr", A::new().a("txBox", 1));
     w.empty0("p:nvPr");
     w.close("p:nvSpPr");

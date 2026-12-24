@@ -81,6 +81,8 @@ pub(crate) fn render_limited(scenes: &[Page], colors: &[Rgba; 12], options: Opti
     let mut rels = RelsOut::default();
     let master = rels.add("slideMaster", "slideMasters/slideMaster1.xml", false);
     let mut slides = Vec::new();
+    let pages = misterdiagram_render::links::page_ids(scenes.iter().map(|s| &s.canvas));
+    warnings.extend(misterdiagram_render::links::warnings(scenes.iter().map(|s| &s.canvas.links), "PowerPoint file", &pages));
     let mut retained = FIXED_STORAGE;
     for (index, scene) in scenes.iter().enumerate() {
         retained = retained.checked_add(SLIDE_METADATA).ok_or("PPTX package limit")?;
@@ -108,14 +110,19 @@ pub(crate) fn render_limited(scenes: &[Page], colors: &[Rgba; 12], options: Opti
             view,
             &mut warnings,
             remaining,
-            &mut shapes::Pictures { media: &mut media, package: &mut pkg, rels: &mut slide_rels, remaining: &mut media_remaining },
+            &mut shapes::Pictures { media: &mut media, package: &mut pkg, rels: &mut slide_rels, remaining: &mut media_remaining, pages: &pages },
         )?;
         retained = retained.checked_add(media_before - media_remaining).ok_or("PPTX package limit")?;
         tree_close(&mut w);
         color_override(&mut w);
         w.close("p:sld");
         let bytes = w.finish();
-        let charge = bytes.len().checked_mul(XML_STORAGE_FACTOR).ok_or("PPTX package limit")?;
+        // Relationships of links, with room for escapes. The slide metadata allowance covers the rest.
+        let link = |(_, kind, target, external): &(String, String, String, bool)| {
+            if *external || kind.ends_with("/slide") { 256 + target.len() + 5 * target.matches(['&', '\'']).count() } else { 0 }
+        };
+        let links = slide_rels.items.iter().map(link).fold(0usize, usize::saturating_add);
+        let charge = bytes.len().saturating_add(links).checked_mul(XML_STORAGE_FACTOR).ok_or("PPTX package limit")?;
         retained = retained.checked_add(charge).ok_or("PPTX package limit")?;
         if retained > limit {
             return Err("PPTX package limit".into());

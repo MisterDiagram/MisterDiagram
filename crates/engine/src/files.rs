@@ -258,9 +258,15 @@ pub(crate) fn export(s: &mut Session, p: &Value) -> Result<Value> {
     };
     atomic_write(path, &bytes)?;
     let mut warnings: Vec<_> = scenes.iter().flat_map(|s| s.warnings.iter().cloned()).take(1000).collect();
-    if ext == "svg" {
-        warnings.extend(svg::warnings(first, options).into_iter().take(1000usize.saturating_sub(warnings.len())));
-    }
+    crate::recovery::unique(&mut warnings);
+    let format = match ext.as_str() {
+        "svg" => svg::warnings(first, options),
+        "pdf" => pdf::warnings(&scenes),
+        _ => Vec::new(),
+    };
+    // These come last, so make room for them.
+    warnings.truncate(1000usize.saturating_sub(format.len()));
+    warnings.extend(format.into_iter().take(1000));
     crate::recovery::unique(&mut warnings);
     Ok(json!({"bytes":bytes.len(),"pages":scenes.len(),"warning_count":warnings.len(),"warnings":warnings}))
 }

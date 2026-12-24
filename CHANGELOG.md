@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Links survive export:** shape hyperlinks now work in SVG, PDF and PowerPoint exports. Links to
+  another page of the drawing work in PDF and PowerPoint. A link that can't be kept, such as a page
+  link in an SVG, gives a warning. Script addresses are never exported.
 - **Saving a stencil copy no longer counts as saving the drawing:** a `.vssx` file holds masters
   only, but saving one marked the open drawing as saved, so `file.new` or `file.open` could then
   replace it and lose its page shapes without asking. The drawing now keeps its path and its
@@ -17,8 +20,8 @@
   "STRAßE", as Visio draws it. Ligatures such as "ﬁ", some Greek letters and Georgian text follow
   Visio too.
 
-These came from reading Brian Murdock's fork (bmurdock/bjm-MisterDiagram), which found the first
-three and pointed at the fourth.
+The fixes came from reading Brian Murdock's fork (bmurdock/bjm-MisterDiagram), which found the first
+three and pointed at the fourth. Its hyperlink export prompted ours.
 
 ## 0.1.0-beta.10
 

@@ -44,12 +44,45 @@ fn image(surface: &mut Surface, pixels: &image::RgbaImage, m: Affine) -> Result<
     surface.pop();
     Ok(())
 }
+/// Clickable areas over linked shapes. A later annotation lies on top.
+fn annotate(page: &mut krilla::page::Page<'_>, scene: &Scene, pages: &[u32], view: Affine) -> Result<(), String> {
+    use crate::links::Target;
+    use krilla::{
+        action::LinkAction,
+        annotation::{Annotation, LinkAnnotation, Target as PdfTarget},
+        destination::XyzDestination,
+    };
+    for link in scene.links.stacked() {
+        let target = match &link.hyperlink.target {
+            Target::Address(address) => PdfTarget::Action(LinkAction::new(address.clone()).into()),
+            Target::Page(id) => match pages.iter().position(|p| p == id) {
+                Some(index) => PdfTarget::Destination(XyzDestination::new(index, Point::from_xy(0., 0.)).into()),
+                None => continue,
+            },
+            Target::Refused(_) => continue,
+        };
+        // A straight line has no area of its own to click.
+        let area = view.transform_rect_bbox(link.area);
+        let flat = area.width().min(area.height()) < 0.01;
+        let least = if link.one_d || flat { 3. } else { 0. };
+        let area = area.inflate((least - area.width() / 2.).max(0.), (least - area.height() / 2.).max(0.));
+        let rect = krilla::geom::Rect::from_ltrb(area.x0 as f32, area.y0 as f32, area.x1 as f32, area.y1 as f32).ok_or("PDF link area")?;
+        let description = Some(link.hyperlink.description.clone()).filter(|s| !s.is_empty());
+        page.add_annotation(Annotation::new_link(LinkAnnotation::new(rect, target), description));
+    }
+    Ok(())
+}
+/// Links left out of a PDF of these scenes.
+pub fn warnings(scenes: &[Scene]) -> Vec<String> {
+    crate::links::warnings(scenes.iter().map(|s| &s.links), "PDF", &crate::links::page_ids(scenes))
+}
 pub fn render(scenes: &[Scene], options: Options) -> Result<Vec<u8>, String> {
     if scenes.is_empty() || scenes.len() > 4096 {
         return Err("PDF page count limit".into());
     }
     let mut pdf = krilla::Document::new();
     let mut fonts: HashMap<u32, Font> = HashMap::new();
+    let pages = crate::links::page_ids(scenes);
     for scene in scenes {
         let (width, height, pixel_view) = if options.fit {
             let (w, h, view) = scene.fit_canvas(options)?;
@@ -198,6 +231,7 @@ pub fn render(scenes: &[Scene], options: Options) -> Result<Vec<u8>, String> {
             }
         }
         surface.finish();
+        annotate(&mut page, scene, &pages, view)?;
         page.finish();
     }
     pdf.finish().map_err(|e| format!("PDF finish: {e:?}"))

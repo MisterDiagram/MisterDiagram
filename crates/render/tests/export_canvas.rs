@@ -14,6 +14,7 @@ fn drawing(width: f64, height: f64) -> Scene {
         fit_empty: false,
         warnings: vec![],
         pdf_strokes: Default::default(),
+        links: Default::default(),
         page_size: (width, height),
         bounds: Rect::new(0.75, 1.75, 5.5, 4.5),
         ops: vec![
